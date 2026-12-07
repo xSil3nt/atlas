@@ -7,8 +7,8 @@
     "api/cards.js": {
       "maxDuration": 15
     },
-    "api/imgbb-key.js": {
-      "maxDuration": 5
+    "api/atlas-upload.js": {
+      "maxDuration": 90
     }
   },
   "buildCommand": "npm run build",
