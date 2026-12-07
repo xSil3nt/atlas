@@ -1194,6 +1194,7 @@ body[data-mode="pack"] #search-input {
 }
 
 #atlas-link-copy,
+#atlas-download,
 .shared-deck-actions button,
 #share-btn,
 #clear-btn,
@@ -1246,6 +1247,7 @@ body[data-mode="pack"] #search-input {
 #atlas-link-copy:hover { border-color: var(--accent); color: var(--accent-hover); }
 
 #export-btn,
+#atlas-download,
 #export-resource-btn {
   flex: 1;
   background: var(--surface2);
@@ -1253,6 +1255,7 @@ body[data-mode="pack"] #search-input {
 }
 
 #export-btn:hover:not(:disabled),
+#atlas-download:hover,
 #export-resource-btn:hover:not(:disabled) {
   background: var(--accent-dim);
   border-color: var(--accent);

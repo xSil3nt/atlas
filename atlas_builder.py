@@ -13,8 +13,7 @@ from PIL import Image
 
 ATLAS_COLS = 10
 ATLAS_ROWS = 7
-IMGBB_UPLOAD_URL = "https://api.imgbb.com/1/upload"
-IMGBB_KEY_FILE = "imgbb.key"
+CATBOX_UPLOAD_URL = "https://catbox.moe/user/api.php"
 
 
 def parse_spreadsheet_id(sheet_url):
@@ -112,53 +111,23 @@ def export_tab_as_pdf(spreadsheet_id, gid):
     return response.content
 
 
-def upload_to_imgbb(image_path, api_key, upload_name):
-    params = {"key": api_key}
-    data = {"name": upload_name}
-
+def upload_to_catbox(image_path, upload_name):
     with open(image_path, "rb") as image_file:
-        files = {
-            "image": (f"{upload_name}.png", image_file, "image/png"),
-        }
         response = requests.post(
-            IMGBB_UPLOAD_URL,
-            params=params,
-            data=data,
-            files=files,
+            CATBOX_UPLOAD_URL,
+            data={"reqtype": "fileupload"},
+            files={"fileToUpload": (f"{upload_name}.png", image_file, "image/png")},
             timeout=180,
         )
 
-    response.raise_for_status()
-    payload = response.json()
-
-    if not payload.get("success"):
-        raise RuntimeError(f"ImgBB upload failed: {payload}")
-
-    upload_data = payload.get("data", {})
-    image_url = upload_data.get("url")
-    if not image_url:
-        raise RuntimeError("ImgBB upload did not return an image URL.")
-
-    return image_url
-
-
-def load_imgbb_key_from_file():
-    key_path = Path.cwd() / IMGBB_KEY_FILE
-    if not key_path.is_file():
-        return None
-
-    try:
-        raw = key_path.read_text(encoding="utf-8")
-    except OSError as err:
-        print(f"  WARNING: Could not read {key_path.name} ({err}).")
-        return None
-
-    for line in raw.splitlines():
-        key = line.strip()
-        if key:
-            return key
-
-    return None
+    image_url = response.text.strip()
+    if re.fullmatch(r"https://files\.catbox\.moe/[a-z0-9]+\.png", image_url, re.I):
+        if response.ok:
+            return image_url
+        file = requests.head(image_url, timeout=10)
+        if file.ok and file.headers.get("Content-Type") == "image/png":
+            return image_url
+    raise RuntimeError(f"Catbox did not return an image link (HTTP {response.status_code}).")
 
 
 def extract_card_images_from_pdf(pdf_bytes):
@@ -250,6 +219,7 @@ def main():
     parser.add_argument("--sheet-url", help="Full Google Sheets URL")
     parser.add_argument("--gid", type=int, help="Sheet tab gid (optional)")
     parser.add_argument("--out", help="Output PNG filename (default: <sheet_name>.png)")
+    parser.add_argument("--upload", action="store_true", help="Upload the generated atlas to Catbox")
     args = parser.parse_args()
 
     if args.sheet_url:
@@ -302,18 +272,11 @@ def main():
     print(f"\nBuilding {ATLAS_COLS}×{ATLAS_ROWS} atlas...")
     build_atlas(card_back, face_cards, output_path)
 
-    imgbb_key = load_imgbb_key_from_file()
-    if not imgbb_key:
-        print("\nSkipping ImgBB upload (no API key found).")
-        print("  Create imgbb.key in this directory with the API key as plain text.")
+    if not args.upload:
         return
 
-    print("\nUploading atlas to ImgBB...")
-    image_url = upload_to_imgbb(
-        output_path,
-        imgbb_key,
-        safe_sheet_name,
-    )
+    print("\nUploading atlas to Catbox...")
+    image_url = upload_to_catbox(output_path, safe_sheet_name)
     print(f"  Image URL:  {image_url}")
 
     try:
