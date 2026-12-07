@@ -3,14 +3,14 @@ import { resolve } from 'node:path';
 import { cpSync } from 'node:fs';
 import { legacyMode } from './shared/modes.js';
 import cards from './api/cards.js';
-import imgbbKey from './api/imgbb-key.js';
+import atlasUpload from './api/atlas-upload.js';
 
 // Exercise the real Vercel card handler in local dev and production preview.
 function localApi() {
   const middleware = (req, res, next) => {
     const path = req.url.split('?')[0];
     if (legacyMode(path) !== null) { req.url = '/index.html' + req.url.slice(path.length); next(); return; }
-    const handler = { '/api/cards': cards, '/api/imgbb-key': imgbbKey }[path];
+    const handler = { '/api/cards': cards, '/api/atlas-upload': atlasUpload }[path];
     if (!handler) return next();
     res.status = code => { res.statusCode = code; return res; };
     res.json = body => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(body)); return res; };

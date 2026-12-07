@@ -51,3 +51,7 @@ Browser checks use a running local server. Set `ATLAS_TEST_URL` to its origin
 a production preview. Screenshots go in `test-results/`.
 
 The opener requires WebGL 2 and network access to the artwork.
+
+Atlas image links use a public Vercel Blob store when `BLOB_READ_WRITE_TOKEN`
+is configured. Local runs without a Blob token use Catbox and accept an
+optional server-side `CATBOX_USERHASH`.

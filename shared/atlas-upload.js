@@ -1,0 +1,1 @@
+export const MAX_ATLAS_UPLOAD_BYTES = 4_400_000;

@@ -23,6 +23,7 @@
   },
   "dependencies": {
     "@mdi/js": "7.4.47",
+    "@vercel/blob": "2.4.0",
     "three": "^0.186.1"
   }
 }

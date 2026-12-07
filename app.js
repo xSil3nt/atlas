@@ -4,6 +4,7 @@ import { mdiGraveStone, mdiLightningBolt } from '@mdi/js';
 import { resolveModeUrl } from './shared/modes.js';
 import { mountModeMenu } from './shared/mode-menu.js';
 import { MODES, MAX_LIMITED_PACKS, STORAGE_KEY, identity, readState, limitDeck, grant, availableCopies } from './shared/inventory.js';
+import { MAX_ATLAS_UPLOAD_BYTES } from "./shared/atlas-upload.js";
 const ATLAS_COLS = 10;
 const ATLAS_ROWS = 7;
 const MAX_COPIES = 3;
@@ -1070,40 +1071,43 @@ function makeDeckRow(card, count, onMinus, onPlus) {
   return row;
 }
 
-function buildAtlasBlob(imageUrls, backUrl = null) {
-  return new Promise(resolve => {
-    const maxSlots = ATLAS_COLS * ATLAS_ROWS;
-    const flat = imageUrls.slice();
-    if (flat.length > maxSlots - 1) flat.length = maxSlots - 1;
+async function buildAtlasBlob(imageUrls, backUrl = null) {
+  const maxSlots = ATLAS_COLS * ATLAS_ROWS;
+  const flat = imageUrls.slice();
+  if (flat.length > maxSlots - 1) flat.length = maxSlots - 1;
 
-    const imgs = flat.map(url => Object.assign(new Image(), { crossOrigin: "anonymous", src: url }));
-    const backImg = backUrl ? Object.assign(new Image(), { crossOrigin: "anonymous", src: backUrl }) : null;
+  const imgs = flat.map(url => Object.assign(new Image(), { crossOrigin: "anonymous", src: url }));
+  const backImg = backUrl ? Object.assign(new Image(), { crossOrigin: "anonymous", src: backUrl }) : null;
 
-    const all = [...imgs, ...(backImg ? [backImg] : [])];
-    Promise.all(all.map(i => i.complete ? Promise.resolve() : new Promise(r => { i.onload = r; i.onerror = r; })))
-      .then(() => {
-        const cardW = imgs[0].naturalWidth;
-        const cardH = imgs[0].naturalHeight;
+  const all = [...imgs, ...(backImg ? [backImg] : [])];
+  await Promise.all(all.map(i => i.decode()));
+  const cardW = imgs[0].naturalWidth;
+  const cardH = imgs[0].naturalHeight;
 
-        const atlas = document.createElement("canvas");
-        atlas.width  = ATLAS_COLS * cardW;
-        atlas.height = ATLAS_ROWS * cardH;
-        const ctx = atlas.getContext("2d");
-        ctx.fillStyle = "#000";
-        ctx.fillRect(0, 0, atlas.width, atlas.height);
+  const atlas = document.createElement("canvas");
+  atlas.width  = ATLAS_COLS * cardW;
+  atlas.height = ATLAS_ROWS * cardH;
+  const ctx = atlas.getContext("2d");
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, atlas.width, atlas.height);
 
-        imgs.forEach((img, i) => {
-          ctx.drawImage(img, (i % ATLAS_COLS) * cardW, Math.floor(i / ATLAS_COLS) * cardH, cardW, cardH);
-        });
-
-        if (backImg) {
-          const last = maxSlots - 1;
-          ctx.drawImage(backImg, (last % ATLAS_COLS) * cardW, Math.floor(last / ATLAS_COLS) * cardH, cardW, cardH);
-        }
-
-        atlas.toBlob(resolve, "image/png");
-      });
+  imgs.forEach((img, i) => {
+    ctx.drawImage(img, (i % ATLAS_COLS) * cardW, Math.floor(i / ATLAS_COLS) * cardH, cardW, cardH);
   });
+
+  if (backImg) {
+    const last = maxSlots - 1;
+    ctx.drawImage(backImg, (last % ATLAS_COLS) * cardW, Math.floor(last / ATLAS_COLS) * cardH, cardW, cardH);
+  }
+
+  const encode = (type, quality) => new Promise(resolve => atlas.toBlob(resolve, type, quality));
+  const png = await encode("image/png");
+  if (png?.size > 0 && png.size <= MAX_ATLAS_UPLOAD_BYTES) return png;
+  for (const quality of [0.92, 0.8, 0.65, 0.45]) {
+    const jpeg = await encode("image/jpeg", quality);
+    if (jpeg?.size > 0 && jpeg.size <= MAX_ATLAS_UPLOAD_BYTES) return jpeg;
+  }
+  throw new Error("The atlas is too large to upload.");
 }
 
 function showAtlasLink(url) {
@@ -1116,6 +1120,9 @@ function clearAtlasLink() {
   const row = document.getElementById("atlas-link-row");
   row.style.display = "none";
   document.getElementById("atlas-link-input").value = "";
+  const download = document.getElementById("atlas-download");
+  download.hidden = true;
+  download.onclick = null;
 }
 
 function copyText(text) {
@@ -1156,47 +1163,48 @@ async function copyOpenedPool() {
   }
 }
 
-let _imgbbKey = null;
-async function getImgbbKey() {
-  if (_imgbbKey) return _imgbbKey;
-  const r = await fetch("/api/imgbb-key");
-  if (!r.ok) throw new Error("key endpoint failed");
-  ({ key: _imgbbKey } = await r.json());
-  return _imgbbKey;
-}
-
 async function uploadAtlasAndCopyLink(imageUrls, backUrl, btnId) {
   const btn = document.getElementById(btnId);
   const origText = btn.textContent;
   btn.disabled = true;
   btn.textContent = "Uploading…";
+  clearAtlasLink();
 
+  let blob;
   try {
-    const [blob, key] = await Promise.all([
-      buildAtlasBlob(imageUrls, backUrl),
-      getImgbbKey(),
-    ]);
-
-    const base64 = await new Promise(resolve => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result.split(",")[1]);
-      reader.readAsDataURL(blob);
+    blob = await buildAtlasBlob(imageUrls, backUrl);
+    const res = await fetch("/api/atlas-upload", {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: blob,
     });
+    const data = await res.json().catch(() => null);
+    const url = data?.url;
+    if (!res.ok || !url) {
+      throw new Error(data?.error || `Atlas upload failed (HTTP ${res.status}).`);
+    }
 
-    const form = new URLSearchParams({ key, image: base64 });
-    const res = await fetch("https://api.imgbb.com/1/upload", { method: "POST", body: form });
-    if (!res.ok) throw new Error(`imgbb HTTP ${res.status}`);
-    const data = await res.json();
-    if (!data.success) throw new Error("imgbb rejected upload");
-
-    await copyText(data.data.url);
-    showAtlasLink(data.data.url);
-    btn.textContent = "Link copied!";
-    showToast("Atlas link copied to clipboard", "success");
+    showAtlasLink(url);
+    const copied = await Promise.resolve().then(() => copyText(url)).catch(() => false);
+    btn.textContent = copied === false ? "Link ready" : "Link copied!";
+    showToast(copied === false ? "Copy the atlas link from the link field." : "Atlas link copied to clipboard", "success");
   } catch (e) {
     console.error(e);
+    if (blob) {
+      const download = document.getElementById("atlas-download");
+      download.onclick = () => {
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        const name = btnId === "export-resource-btn" ? "resource-atlas" : "atlas";
+        link.download = `${name}.${blob.type === "image/jpeg" ? "jpg" : "png"}`;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      };
+      download.hidden = false;
+    }
     btn.textContent = "Upload failed";
-    showToast("Upload failed — try again", "warning");
+    showToast(e.message || "Atlas upload failed.", "warning");
   } finally {
     setTimeout(() => { btn.textContent = origText; btn.disabled = false; }, 2000);
   }
