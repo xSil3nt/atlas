@@ -2,9 +2,11 @@ import {chromium,expect} from '@playwright/test';
 const browser=await chromium.launch({headless:true});const page=await browser.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
 try {
 const origin=process.env.ATLAS_TEST_URL || 'http://127.0.0.1:4174';
+const api=await (await page.request.get(origin+'/api/cards')).json();
+const mainCount=Object.values(api.decks).flat().length;
 for(const route of ['/', '/anarchy.html']) {
  await page.goto(origin+route,{waitUntil:'domcontentloaded'});await page.waitForSelector('#grid .card-slot');
- await expect(page.locator('#results-count')).toHaveText('132 cards');
+ await expect(page.locator('#results-count')).toHaveText(`${mainCount} cards`);
  const first=page.locator('#grid .card-slot').first();
  for(let i=0;i<4;i++)await first.click();
  await expect(page.locator('#card-total')).toContainText(route==='/anarchy.html'?'4 / 40':'3 / 40');

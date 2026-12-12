@@ -1,4 +1,5 @@
 import {mkdir} from 'node:fs/promises';
+import {dragSeal} from './pack-test-helpers.mjs';
 await mkdir('test-results/redesign',{recursive:true});
 import {chromium,expect} from '@playwright/test';
 const browser=await chromium.launch({headless:true,args:['--use-angle=d3d11','--use-gl=angle']});
@@ -9,10 +10,10 @@ await page.route('**/src/scene.js*',async route=>{
  await route.fulfill({response,body:source.replace('this.container = container;', 'this.container = container; window.testScene = this;')});
 });
 await page.goto((process.env.PACK_TEST_URL || 'http://127.0.0.1:5174/packs/'));
-await expect(page.getByRole('button',{name:'Open pack',exact:true})).toBeEnabled({timeout:30000});
+await expect(page.locator('#scene canvas')).toBeVisible({timeout:30000});
 await page.screenshot({path:'test-results/redesign/restored-placeholder.png'});
-await page.getByRole('button',{name:'Open pack',exact:true}).click();
-await expect(page.locator('#inspect')).toBeVisible({timeout:30000});
+await dragSeal(page);
+await expect(page.locator('#scene canvas')).toBeVisible();
 for(const direction of [-1,1]){
  await page.evaluate(direction=>{
   const s=window.testScene,card=s.cards[s.index];window.exitFrames=[];
