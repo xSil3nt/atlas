@@ -58,12 +58,17 @@ export async function catalogAt(env, sha) {
   return { ...data, sha };
 }
 
+function matchesCatalogTag(request, etag) {
+  const condition = request.headers.get('If-None-Match');
+  return condition === '*' || condition?.split(',').some(value => value.trim().replace(/^W\//, '') === etag);
+}
+
 export async function historicalCards(request, env, sha) {
   const etag = `"${sha}"`;
   const headers = { 'Cache-Control': 'public, max-age=86400, immutable', ETag: etag };
   const value = await catalogAt(env, sha);
   if (!value) return json({ error: 'Card revision unavailable.' }, 404);
-  if (request.headers.get('If-None-Match') === etag) return new Response(null, { status: 304, headers });
+  if (matchesCatalogTag(request, etag)) return new Response(null, { status: 304, headers });
   return json(value, 200, headers);
 }
 
@@ -116,6 +121,6 @@ export async function cards(request, env) {
     'Cache-Control': 'public, max-age=60',
     ETag: `"${record.sha}"`,
   };
-  if (request.headers.get('If-None-Match') === headers.ETag) return new Response(null, { status: 304, headers });
+  if (matchesCatalogTag(request, headers.ETag)) return new Response(null, { status: 304, headers });
   return new Response(record.catalog, { headers });
 }

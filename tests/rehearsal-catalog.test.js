@@ -38,6 +38,18 @@ test('rehearsal starts from the verified bundled catalogue and never requests Gi
   const pinned = await catalogAt(env, FALLBACK_SHA);
   assert.equal(pinned.backs.main, '/catalog-art/mainback.png');
   assert.equal(await catalogAt(env, 'a'.repeat(40)), null);
+  for (const path of ['/api/cards', '/api/cards/' + FALLBACK_SHA]) {
+    const url = origin + path;
+    const fresh = await worker.fetch(new Request(url), env);
+    const tag = fresh.headers.get('ETag');
+    assert.equal(fresh.status, 200);
+    for (const condition of [tag, `W/${tag}`, `"old-revision", W/${tag}`, '*']) {
+      const matched = await worker.fetch(new Request(url, { headers: { 'If-None-Match': condition } }), env);
+      assert.equal(matched.status, 304);
+    }
+    const missed = await worker.fetch(new Request(url, { headers: { 'If-None-Match': 'W/"old-revision"' } }), env);
+    assert.equal(missed.status, 200);
+  }
   assert.equal((await worker.fetch(new Request(origin + '/api/admin/cards'), env)).status, 503);
 });
 
