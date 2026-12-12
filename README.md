@@ -52,6 +52,10 @@ a production preview. Screenshots go in `test-results/`.
 
 The opener requires WebGL 2 and network access to the artwork.
 
-Atlas image links use a public Vercel Blob store when `BLOB_READ_WRITE_TOKEN`
-is configured. Local runs without a Blob token use Catbox and accept an
-optional server-side `CATBOX_USERHASH`.
+## Atlas image uploads
+
+Set the server-side `FREEIMAGE_HOST_API_KEY` to upload to Freeimage.host.
+Atlas verifies that the original image is publicly readable before returning its URL.
+Set `BLOB_READ_WRITE_TOKEN` for a public Vercel Blob store to enable automatic
+fallback when Freeimage.host is unavailable or returns an unusable image.
+For local runs, set these variables in the shell that starts Vite.

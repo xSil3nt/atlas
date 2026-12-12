@@ -4,6 +4,7 @@ import shutil
 import tempfile
 import subprocess
 import argparse
+from io import BytesIO
 import re
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse, unquote
@@ -13,7 +14,8 @@ from PIL import Image
 
 ATLAS_COLS = 10
 ATLAS_ROWS = 7
-CATBOX_UPLOAD_URL = "https://catbox.moe/user/api.php"
+ATLAS_UPLOAD_URL = "https://atlas.shazin.dev/api/atlas-upload"
+MAX_ATLAS_UPLOAD_BYTES = 4_400_000
 
 
 def parse_spreadsheet_id(sheet_url):
@@ -111,23 +113,27 @@ def export_tab_as_pdf(spreadsheet_id, gid):
     return response.content
 
 
-def upload_to_catbox(image_path, upload_name):
-    with open(image_path, "rb") as image_file:
-        response = requests.post(
-            CATBOX_UPLOAD_URL,
-            data={"reqtype": "fileupload"},
-            files={"fileToUpload": (f"{upload_name}.png", image_file, "image/png")},
-            timeout=180,
-        )
+def upload_atlas(image_path):
+    image_bytes = Path(image_path).read_bytes()
+    if len(image_bytes) > MAX_ATLAS_UPLOAD_BYTES:
+        with Image.open(image_path) as atlas:
+            for quality in (92, 80, 65, 45):
+                encoded = BytesIO()
+                atlas.save(encoded, "JPEG", quality=quality)
+                image_bytes = encoded.getvalue()
+                if len(image_bytes) <= MAX_ATLAS_UPLOAD_BYTES:
+                    break
+    if len(image_bytes) > MAX_ATLAS_UPLOAD_BYTES:
+        raise RuntimeError("The atlas image is too large to upload.")
 
-    image_url = response.text.strip()
-    if re.fullmatch(r"https://files\.catbox\.moe/[a-z0-9]+\.png", image_url, re.I):
-        if response.ok:
-            return image_url
-        file = requests.head(image_url, timeout=10)
-        if file.ok and file.headers.get("Content-Type") == "image/png":
-            return image_url
-    raise RuntimeError(f"Catbox did not return an image link (HTTP {response.status_code}).")
+    response = requests.post(
+        ATLAS_UPLOAD_URL,
+        data=image_bytes,
+        headers={"Content-Type": "application/octet-stream"},
+        timeout=95,
+    )
+    response.raise_for_status()
+    return response.json()["url"]
 
 
 def extract_card_images_from_pdf(pdf_bytes):
@@ -219,7 +225,7 @@ def main():
     parser.add_argument("--sheet-url", help="Full Google Sheets URL")
     parser.add_argument("--gid", type=int, help="Sheet tab gid (optional)")
     parser.add_argument("--out", help="Output PNG filename (default: <sheet_name>.png)")
-    parser.add_argument("--upload", action="store_true", help="Upload the generated atlas to Catbox")
+    parser.add_argument("--upload", action="store_true", help="Upload the generated atlas through Atlas")
     args = parser.parse_args()
 
     if args.sheet_url:
@@ -275,8 +281,11 @@ def main():
     if not args.upload:
         return
 
-    print("\nUploading atlas to Catbox...")
-    image_url = upload_to_catbox(output_path, safe_sheet_name)
+    print("\nUploading atlas...")
+    try:
+        image_url = upload_atlas(output_path)
+    except (OSError, ValueError, KeyError, RuntimeError) as err:
+        sys.exit(f"Upload failed. The local atlas is saved at {output_path}. {err}")
     print(f"  Image URL:  {image_url}")
 
     try:
