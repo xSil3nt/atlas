@@ -6,7 +6,7 @@ This runbook records the current Atlas v2 setup and the steps still required bef
 
 - The Cloudflare dashboard showed the account on the Workers Free plan. An empty D1 database named `atlas-sandbox` was created and verified. Its binding ID was recorded from the database detail page. Keep it in the sandbox-only Wrangler configuration.
 - Wrangler is awaiting account authorization. The free `atlas-prod` database exists with no schema or data. The two D1 binding IDs are in the private release record.
-- `wrangler.jsonc` binds `DB` to the local-only placeholder database ID and name `atlas-local`. Migrations `0001` through `0007` applied locally.
+- `wrangler.jsonc` binds `DB` to the local-only placeholder database ID and name `atlas-local`. Migrations `0001` through `0008` applied locally.
 - The local Wrangler and D1 rehearsal completed one fixture event in each mode. It exercised concurrent joins, check-ins, Limited opens, deck registration, a bye, player reports, event completion, receipt reveal, and results export. OAuth and GitHub were mocked. Live TTSim import, deployed rehearsal, and production acceptance remain open.
 - Vercel showed the active production deployment at commit `d6ccaab`. Cloudflare showed the Atlas record as a DNS-only CNAME. The exact rollback values were saved outside the repository. The live cards API returned HTTP 200. Keep the current Vercel site serving `atlas.shazin.dev` until approved cutover.
 - `wrangler.jsonc` sets `workers_dev` and `preview_urls` to `false`, and the declared application origin is `https://atlas.shazin.dev`. Do not enable an alternate public origin for a rehearsal.
