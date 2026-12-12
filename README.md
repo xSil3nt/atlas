@@ -35,6 +35,9 @@ After `npm run build:worker`, `npm run check:events` runs all three modes
 against a separate temporary Worker and local D1 database. With integrated
 dev running, `npm run check:atlas-ui` covers the menu, library, events, and
 editor at phone and desktop widths with mocked accounts and editor data.
+`npm run check:event-ui` plays a fixture event pack in the 3D opener and
+downloads a registered sheet. Set `ATLAS_TEST_URL` to the running local app
+and pass `ATLAS_TEST_WIDTH` to check a specific viewport.
 
 ## Modes
 
