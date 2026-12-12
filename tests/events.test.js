@@ -173,6 +173,44 @@ test('check-in, host start, explicit lock and deadline extensions each advance o
   f.sql.close();
 });
 
+test('simultaneous host starts commit one building transition and one seed per checked-in entrant', async () => {
+  const f = fixture();
+  const { event } = await create(f);
+  const id = event.id;
+  await call(f, `/api/events/${id}/join`, 'player', 'POST', {});
+  await call(f, `/api/events/${id}/join`, 'other', 'POST', {});
+  f.sql.prepare("UPDATE events SET status='checkin' WHERE id=?").run(id);
+  const checkins = await Promise.all(['player', 'other'].map(actor => call(f, `/api/events/${id}/check-in`, actor, 'POST', {})));
+  assert.deepEqual(checkins.map(response => response.status), [200, 200]);
+
+  const starts = await Promise.all([
+    call(f, `/api/events/${id}/start`, 'admin', 'POST', { expectedRevision: 5 }),
+    call(f, `/api/events/${id}/start`, 'admin', 'POST', { expectedRevision: 5 }),
+  ]);
+  assert.deepEqual(starts.map(response => response.status).sort(), [200, 409]);
+  const persisted = f.sql.prepare('SELECT status,revision FROM events WHERE id=?').get(id);
+  assert.equal(persisted.status, 'building');
+  assert.equal(persisted.revision, 6);
+  assert.equal(f.sql.prepare(`SELECT COUNT(*) AS n FROM entrants WHERE event_id=? AND status='checked_in' AND seed IS NOT NULL`)
+    .get(id).n, 2);
+  f.sql.close();
+});
+
+test('simultaneous joins for the last seat create exactly one additional entrant', async () => {
+  const f = fixture();
+  const { event } = await create(f);
+  const id = event.id;
+  await call(f, `/api/events/${id}/join`, 'player', 'POST', {});
+  const joins = await Promise.all([
+    call(f, `/api/events/${id}/join`, 'other', 'POST', {}),
+    call(f, `/api/events/${id}/join`, 'admin', 'POST', {}),
+  ]);
+  assert.deepEqual(joins.map(response => response.status).sort(), [201, 409]);
+  assert.equal(f.sql.prepare('SELECT COUNT(*) AS n FROM entrants WHERE event_id=?').get(id).n, 2);
+  assert.equal(f.sql.prepare('SELECT revision FROM events WHERE id=?').get(id).revision, 3);
+  f.sql.close();
+});
+
 test('deadline transitions use database time and cancellation is audited', async () => {
   const f = fixture();
   const { event } = await create(f);
