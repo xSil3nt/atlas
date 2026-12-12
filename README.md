@@ -14,6 +14,23 @@ npm run dev
 `npm run build` writes to `dist`. Use `npm run preview` to serve the build locally.
 The catalog and artwork load from `xSil3nt/lifestitchr-cards` on GitHub.
 
+For accounts, cloud decks, the card editor, and events, use the integrated Worker.
+
+```sh
+npm run db:local
+npm run dev:worker
+```
+
+Open `http://127.0.0.1:8787`. Copy [.dev.vars.example](.dev.vars.example) to
+`.dev.vars` for local provider configuration. Register the exact Discord
+callback `http://127.0.0.1:8787/api/auth/discord/callback` on a test app.
+Set a random receipt signing key for local tournaments. Keep the same key for
+the lifetime of that environment's receipts.
+
+`npm run deploy:check` builds the bundled card catalogue and runs a Wrangler
+dry-run. See the [operations runbook](docs/operations.md) for free-tier setup,
+backup, sandbox verification, and the production approval gate.
+
 ## Modes
 
 - Constructed: all cards, standard copy limits.
@@ -56,6 +73,25 @@ The opener requires WebGL 2 and network access to the artwork.
 
 Set the server-side `FREEIMAGE_HOST_API_KEY` to upload to Freeimage.host.
 Atlas verifies that the original image is publicly readable before returning its URL.
+TTSim sheets can also be downloaded from the export dialog.
+On the existing Vercel deployment only, the optional Blob fallback uses
+the following legacy settings.
 Set `BLOB_READ_WRITE_TOKEN` for a public Vercel Blob store to enable automatic
 fallback when Freeimage.host is unavailable or returns an unusable image.
 For local runs, set these variables in the shell that starts Vite.
+
+## Admin quick start
+
+Sign in with Discord before running `node scripts/bootstrap-admins.mjs` to
+assign the two initial admins in a local environment. The script prompts
+for both verified Discord IDs. Existing admins can manage access in **Accounts**.
+
+In **Card editor**, select a card or choose **Add card**. Review its metadata
+and art together before saving. Printed IDs can repeat. If the repository
+changes during an edit, refresh the catalogue and review the draft against
+the latest version before saving.
+
+In **Events**, choose a mode, set registration and check-in deadlines, then
+share the event page or invite code. Start building after reviewing check-ins.
+Lock the submitted lists, pair the round, and resolve open results before
+starting the next round. Finish after the configured rounds are complete.
