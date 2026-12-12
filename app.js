@@ -4,6 +4,7 @@ import { mdiGraveStone, mdiLightningBolt } from '@mdi/js';
 import { resolveModeUrl } from './shared/modes.js';
 import { mountModeMenu } from './shared/mode-menu.js';
 import { MODES, MAX_LIMITED_PACKS, STORAGE_KEY, identity, readState, limitDeck, grant, availableCopies } from './shared/inventory.js';
+import { deckSizes, deckCopyLimit } from './shared/deck-rules.js';
 import { MAX_ATLAS_UPLOAD_BYTES } from "./shared/atlas-upload.js";
 const ATLAS_COLS = 10;
 const ATLAS_ROWS = 7;
@@ -111,11 +112,11 @@ let mode = entry.mode || 'normal', inventory = {}, packsOpened = 0, savedDecks =
 let cardSort = "amount";
 let cardSortReversed = false;
 modeMenu.update(mode, false);
-function mainDeckSize() { return mode === 'pack' ? 25 : 40; }
-function resourceDeckSize() { return mode === 'pack' ? 10 : 20; }
+function mainDeckSize() { return deckSizes(mode).main; }
+function resourceDeckSize() { return deckSizes(mode).resource; }
 function owned(card) { return mode === 'pack' ? availableCopies(card, inventory) : Infinity; }
-function mainLimit() { return mode === 'normal' ? MAX_COPIES : mainDeckSize(); }
-function resourceLimit(card) { return mode === 'normal' && card.resourceType === 'peculiar' ? RESOURCE_MAX_PECULIAR : resourceDeckSize(); }
+function mainLimit() { return deckCopyLimit(mode, 'main'); }
+function resourceLimit(card) { return deckCopyLimit(mode, 'resource', card); }
 function snapshot() {
   return {main: Object.fromEntries(Object.values(myDeck).map(c => [identity(c), c.count])),
     resource: Object.fromEntries((allCards?.resources || []).map(c => [identity(c), resourceCounts[c.url] || 0]))};
