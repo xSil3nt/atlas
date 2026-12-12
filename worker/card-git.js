@@ -86,7 +86,8 @@ function safePath(path) {
   if (typeof path !== 'string' || path.startsWith('/') || path.includes('\\') || path.normalize('NFC') !== path) return false;
   const segments = path.split('/');
   if (segments.some(part => !part || part === '.' || part === '..')) return false;
-  return path === 'metadata.json' || path.startsWith('cards/');
+  return path === 'metadata.json' || path.startsWith('cards/')
+    || /^(?:Blood|Heart|Brain|Soul|Eye|Multi|Resource)\//.test(path);
 }
 
 export async function readCardFile(token, path, ref, options = {}) {
@@ -95,7 +96,23 @@ export async function readCardFile(token, path, ref, options = {}) {
   return request(`/contents/${query.get('path').split('/').map(encodeURIComponent).join('/')}?${new URLSearchParams({ ref: query.get('ref') })}`, token, options);
 }
 
+export async function readCardTreePaths(token, ref, options = {}) {
+  if (!/^[a-f0-9]{40}$/.test(ref ?? '')) throw new Error('A valid catalogue revision is required.');
+  const result = await request(`/git/trees/${ref}?recursive=1`, token, options);
+  if (result?.truncated || !Array.isArray(result?.tree)) throw new Error('The card repository tree could not be read safely.');
+  return new Set(result.tree.filter(entry => entry.type === 'blob').map(entry => entry.path));
+}
+
+export async function createCardBlob(token, bytes, options = {}) {
+  const binary = Array.from(bytes, byte => String.fromCharCode(byte)).join('');
+  const result = await request('/git/blobs', token, {
+    ...options, method: 'POST', body: { content: btoa(binary), encoding: 'base64' },
+  });
+  return result.sha;
+}
+
 function fileContent(value) {
+  if (value && typeof value.contentBase64 === 'string') return { contentBase64: value.contentBase64 };
   if (typeof value === 'string') return { content: value, encoding: 'utf-8' };
   if (value && typeof value.content === 'string') return { content: value.content, encoding: value.encoding ?? 'utf-8' };
   if (value && typeof value.sha === 'string') return { sha: value.sha, mode: value.mode ?? '100644', type: 'blob' };
@@ -108,15 +125,21 @@ export async function prepareCardCommit({ token, baseSha, changes, message, fetc
   if (typeof message !== 'string' || !message.trim() || message.length > 120) throw new Error('A short commit message is required.');
   const entries = Array.isArray(changes) ? changes : Object.entries(changes ?? {}).map(([path, value]) => ({ path, value }));
   if (!entries.length || entries.length > 100) throw new Error('Provide between 1 and 100 card file changes.');
-  const normalized = entries.map(entry => {
+  const normalized = await Promise.all(entries.map(async entry => {
     const path = entry.path;
     const value = Object.hasOwn(entry, 'value') ? entry.value : entry.content;
     if (!safePath(path)) throw new Error('Card file path is not allowed.');
     if (value === null) return { path, sha: null };
     const file = fileContent(value);
+    if (file.contentBase64 !== undefined) {
+      const blob = await request('/git/blobs', token, {
+        fetchImpl, method: 'POST', body: { content: file.contentBase64, encoding: 'base64' },
+      });
+      return { path, sha: blob.sha, mode: '100644', type: 'blob' };
+    }
     if (file.content !== undefined && file.encoding === 'utf-8') file.content = btoa(unescape(encodeURIComponent(file.content)));
     return { path, ...file };
-  });
+  }));
 
   const headSha = await readCardHead(token, { fetchImpl });
   if (headSha !== baseSha) {

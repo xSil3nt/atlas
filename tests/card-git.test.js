@@ -4,6 +4,7 @@ import {
   advanceCardRef,
   commitCardChanges,
   createInstallationToken,
+  createCardBlob,
   inspectCommit,
   isCommitOnBranch,
   readCardFile,
@@ -31,6 +32,20 @@ test('installation token is limited to the fixed repository and contents permiss
   assert.equal(request.url, 'https://api.github.com/app/installations/456/access_tokens');
   assert.deepEqual(JSON.parse(request.init.body), { repositories: ['lifestitchr-cards'], permissions: { contents: 'write' } });
   assert.match(request.init.headers.Authorization, /^Bearer [^.]+\.[^.]+\.[^.]+$/);
+});
+
+test('card artwork is uploaded as one base64 Git blob and returns only its SHA', async () => {
+  let request;
+  const sha = 'e'.repeat(40);
+  const result = await createCardBlob('installation-token', new Uint8Array([0, 1, 127, 255]), {
+    fetchImpl: async (url, init) => {
+      request = { url, init, body: JSON.parse(init.body) };
+      return Response.json({ sha });
+    },
+  });
+  assert.equal(result, sha);
+  assert.equal(request.url, 'https://api.github.com/repos/xSil3nt/lifestitchr-cards/git/blobs');
+  assert.deepEqual(request.body, { content: 'AAF//w==', encoding: 'base64' });
 });
 
 test('card commit checks base, creates one tree and commit, records candidate before non-force ref advance', async () => {
