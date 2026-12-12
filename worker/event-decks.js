@@ -2,17 +2,10 @@ import { makePack } from '../packs/src/pack.js';
 import { validateTournamentDeck } from '../shared/deck-rules.js';
 import { bodyJson, digest, requireUser } from './auth.js';
 import { HttpError, json } from './http.js';
+import { pinnedCardUrl } from '../shared/cards-source.js';
 
 const eventPath = /^\/api\/events\/([a-f0-9]{64})\/(packs(?:\/(\d+)\/open)?|submission)$/;
 const encoder = new TextEncoder();
-
-function cryptoRandom() {
-  const bound = 0x100000000;
-  const cutoff = Math.floor(bound / 1000) * 1000;
-  let value;
-  do { value = crypto.getRandomValues(new Uint32Array(1))[0]; } while (value >= cutoff);
-  return (value % 1000) / 1000;
-}
 
 function inventoryFrom(packs) {
   const inventory = {};
@@ -52,7 +45,7 @@ async function eventFor(env, eventId) {
 async function entrantFor(env, eventId, userId) {
   const entrant = await env.DB.prepare(`SELECT status FROM entrants WHERE event_id = ? AND user_id = ?`)
     .bind(eventId, userId).first();
-  if (!entrant || !['registered', 'checked_in'].includes(entrant.status)) throw new HttpError(403, 'You are not an active entrant in this event.');
+  if (entrant?.status !== 'checked_in') throw new HttpError(403, 'You are not a checked-in entrant in this event.');
   return entrant;
 }
 
@@ -64,8 +57,11 @@ async function allocationFor(env, event, userId) {
     throw new HttpError(409, 'Pack allocation is not available.');
   }
   const count = packCount(event.settings);
-  const cards = catalogCards(event.catalog);
-  const packs = Array.from({ length: count }, () => makePack(cards, cryptoRandom));
+  const cards = catalogCards(event.catalog, event.catalog_sha);
+  const entropy = crypto.getRandomValues(new Uint32Array(count * 20));
+  let offset = 0;
+  const random = () => entropy[offset++] / 0x100000000;
+  const packs = Array.from({ length: count }, () => makePack(cards, random));
   const orderedPacks = JSON.stringify(packs);
   const counts = inventoryFrom(packs);
   const countsJson = JSON.stringify(counts);
@@ -73,21 +69,23 @@ async function allocationFor(env, event, userId) {
   await env.DB.prepare(`INSERT OR IGNORE INTO allocations(event_id, user_id, ordered_packs, counts, digest)
     SELECT ?, ?, ?, ?, ? FROM events e JOIN entrants n ON n.event_id = e.id AND n.user_id = ?
     WHERE e.id = ? AND e.status = 'building' AND e.build_deadline > unixepoch()
-      AND e.mode = 'pack' AND n.status IN ('registered', 'checked_in')`)
-    .bind(event.id, userId, orderedPacks, countsJson, allocationDigest, userId, event.id).run();
+      AND e.mode = 'pack' AND n.status = 'checked_in' AND e.revision = ?`)
+    .bind(event.id, userId, orderedPacks, countsJson, allocationDigest, userId, event.id, event.revision).run();
   allocation = await env.DB.prepare(`SELECT ordered_packs, counts, digest, opened_count FROM allocations
     WHERE event_id = ? AND user_id = ?`).bind(event.id, userId).first();
   if (!allocation) throw new HttpError(409, 'Pack allocation is not available.');
   return allocation;
 }
 
-function catalogCards(catalog) {
-  if (Array.isArray(catalog?.cards)) return catalog.cards;
+function catalogCards(catalog, sha) {
   const decks = Object.values(catalog?.decks || {}).flat().map(card => ({ ...card, resource: false }));
   const resources = (Array.isArray(catalog?.resources) ? catalog.resources : []).map(card => ({
     ...card, resource: true, corpse: card.resourceType === 'peculiar',
   }));
-  return [...decks, ...resources];
+  return [...decks, ...resources].map(card => ({
+    ...card, key: card.path, url: pinnedCardUrl(sha, card.path),
+    back: pinnedCardUrl(sha, card.resource ? 'resback.png' : 'mainback.png'),
+  }));
 }
 
 function openedPacks(allocation) {
@@ -141,9 +139,9 @@ async function openPack(request, env, eventId, packIndex) {
   if (index === record.opened_count) {
     await env.DB.prepare(`UPDATE allocations SET opened_count = opened_count + 1
       WHERE event_id = ? AND user_id = ? AND opened_count = ?
-        AND EXISTS (SELECT 1 FROM events WHERE id = ? AND status = 'building' AND build_deadline > unixepoch())
-        AND EXISTS (SELECT 1 FROM entrants WHERE event_id = ? AND user_id = ? AND status IN ('registered','checked_in'))`)
-      .bind(eventId, user.id, index, eventId, eventId, user.id).run();
+        AND EXISTS (SELECT 1 FROM events WHERE id = ? AND status = 'building' AND build_deadline > unixepoch() AND revision = ?)
+        AND EXISTS (SELECT 1 FROM entrants WHERE event_id = ? AND user_id = ? AND status = 'checked_in')`)
+      .bind(eventId, user.id, index, eventId, event.revision, eventId, user.id).run();
   }
   const latest = await env.DB.prepare('SELECT ordered_packs, opened_count FROM allocations WHERE event_id = ? AND user_id = ?')
     .bind(eventId, user.id).first();
@@ -187,15 +185,15 @@ async function saveSubmission(request, env, eventId) {
         WHERE event_id = ? AND user_id = ? AND revision = ? AND EXISTS (
           SELECT 1 FROM events e JOIN entrants n ON n.event_id=e.id AND n.user_id=submissions.user_id
           WHERE e.id=submissions.event_id AND e.status='building' AND e.build_deadline > unixepoch()
-            AND n.status IN ('registered','checked_in')) RETURNING revision, lists, digest, submitted_at`)
-      .bind(nextRevision, lists, submissionDigest, verifyTokenHash, eventId, user.id, body.expectedRevision)
+            AND n.status = 'checked_in' AND e.revision = ?) RETURNING revision, lists, digest, submitted_at`)
+      .bind(nextRevision, lists, submissionDigest, verifyTokenHash, eventId, user.id, body.expectedRevision, event.revision)
     : env.DB.prepare(`INSERT INTO submissions(event_id, user_id, revision, lists, digest, verify_token_hash, submitted_at)
         SELECT ?, ?, 1, ?, ?, ?, unixepoch() FROM events e JOIN entrants n ON n.event_id=e.id AND n.user_id=?
         WHERE e.id=? AND e.status='building' AND e.build_deadline > unixepoch()
-          AND n.status IN ('registered','checked_in') AND NOT EXISTS (
+          AND n.status = 'checked_in' AND e.revision = ? AND NOT EXISTS (
             SELECT 1 FROM submissions WHERE event_id=? AND user_id=?)
         RETURNING revision, lists, digest, submitted_at`)
-      .bind(eventId, user.id, lists, submissionDigest, verifyTokenHash, user.id, eventId, eventId, user.id);
+      .bind(eventId, user.id, lists, submissionDigest, verifyTokenHash, user.id, eventId, event.revision, eventId, user.id);
   const saved = await statement.first();
   if (!saved) {
     const winner = await env.DB.prepare(`SELECT revision, lists, digest, submitted_at FROM submissions WHERE event_id = ? AND user_id = ?`)

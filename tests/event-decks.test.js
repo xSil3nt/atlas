@@ -47,7 +47,7 @@ function fixture(mode = 'pack', count = 3) {
   sql.prepare(`INSERT INTO events(id, admin_id, mode, settings, catalog_sha, rules_version, status, build_deadline)
     VALUES (?, ?, ?, ?, ?, 'atlas-deck-v1', 'building', unixepoch()+3600)`)
     .run(eventId, userId, mode, settings, sha);
-  sql.prepare("INSERT INTO entrants(event_id,user_id,status,public_name) VALUES (?,?,'registered','Player')").run(eventId, userId);
+  sql.prepare("INSERT INTO entrants(event_id,user_id,status,public_name) VALUES (?,?,'checked_in','Player')").run(eventId, userId);
   return { sql, env: { DB, APP_ORIGIN: origin, RECEIPT_TOKEN_KEY: 'fixture-receipt-key-that-is-long-enough-32' }, headers: { Cookie: `__Host-atlas-session=${token}`, Origin: origin, 'X-Atlas-CSRF': csrf } };
 }
 
