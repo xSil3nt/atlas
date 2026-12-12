@@ -67,7 +67,7 @@ Use these operator-set response thresholds as early warnings, not Cloudflare pro
 
 For high CPU or D1 read use, identify the route and query from metrics/logs, reproduce against local or sandbox data, add bounded pagination and appropriate indexes, avoid full-table scans, and split heavy operations into bounded requests. Do not repeatedly retry quota failures. Preserve pending deck edits for user reconciliation; pause event starts and affected writes until the service is healthy. Free-tier behavior and live CPU have not yet been measured in a deployed rehearsal.
 
-One signed-in status poll on a completed local event with three entrants used 7 statements, read 11 rows and wrote 0 rows in the D1 emulator. Use a bounded deployed run to measure active tournament polling and compare Workers and D1 dashboard metrics with the limits above.
+Signed-in status polls sampled on completed local events with three entrants used 7 statements, read 10–11 rows and wrote 0 rows in the D1 emulator. Use a bounded deployed run to measure active tournament polling and compare Workers and D1 dashboard metrics with the limits above.
 
 Set the Worker variable `ATLAS_PAUSE_POLLING=1` to stop automatic event status reads while leaving manual refresh available. Set `ATLAS_PAUSE_WRITES=1` during recovery to pause API changes while keeping reads and sign-out available. Restore each variable to `0` after checking the authoritative database. If Cloudflare's hard limit has already stopped invocations, these flags cannot restore service before quota recovery.
 

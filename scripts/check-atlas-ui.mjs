@@ -8,6 +8,7 @@ const fixture = JSON.parse(await readFile(fallback + '/catalog-fallback.json', '
 const cards = [...Object.values(fixture.decks).flat(), ...fixture.resources];
 const selectedCards = cards.slice(0, 12);
 const eventId = '2'.repeat(64);
+const roundEventId = '4'.repeat(64);
 const deadline = Math.floor(Date.now() / 1000) + 900;
 const event = { id: eventId, title: 'December Sealed', status: 'registration', mode: 'pack', revision: 1,
   catalogSha: fixture.sha, adminName: 'Atlas host', entrantCount: 8, registrationDeadline: deadline,
@@ -67,4 +68,51 @@ try {
     await page.close();
     console.log(`PASS Atlas menu, deck library, events and card editor at ${width}px.`);
   }
+
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const roundEvent = { ...event, id: roundEventId, title: 'Rematch fixture', status: 'rounds', mode: 'normal', revision: 7,
+    settings: { capacity: 8, roundCount: 2, round_count: 2, access: 'public' } };
+  let pairingWrites = 0;
+  let approvalBody = null;
+  page.on('pageerror', error => { throw error; });
+  await page.route('**/api/**', async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith('/rounds') && request.method() === 'POST') {
+      pairingWrites++;
+      if (pairingWrites === 1) return route.fulfill({ status: 409, json: {
+        error: 'A rematch-free pairing is unavailable.',
+        proposedRound: { number: 2, tables: [{ player1: 'Player One', player2: 'Player Two', rematch: true }] },
+      } });
+      approvalBody = request.postDataJSON();
+      return route.fulfill({ json: { revision: 8, status: 'rounds', rounds: [] } });
+    }
+    let json;
+    if (path === '/api/cards') json = { ...fixture, stale: false };
+    else if (path === '/api/me') json = { user: { id: 'fixture', name: 'Atlas host', role: 'admin' }, csrf: 'fixture' };
+    else if (path === '/api/events') json = { events: [roundEvent] };
+    else if (path === `/api/events/${roundEventId}`) json = { event: roundEvent,
+      entrants: [{ userId: 'fixture', name: 'Player One', status: 'checked_in' }, { userId: '5'.repeat(64), name: 'Player Two', status: 'checked_in' }] };
+    else if (path === `/api/events/${roundEventId}/rounds`) json = { revision: 7, status: 'rounds', rounds: [{ number: 1, status: 'complete', revision: 4, matches: [
+      { number: 1, status: 'final', result: 'winner1', revision: 2, player1: { id: 'fixture', name: 'Player One' }, player2: { id: '5'.repeat(64), name: 'Player Two' }, reports: [] },
+    ] }] };
+    else if (path === `/api/events/${roundEventId}/standings`) json = { revision: 7, status: 'rounds', standings: [] };
+    else if (path === `/api/events/${roundEventId}/status`) json = { event: { id: roundEventId, revision: 7, status: 'rounds' }, serverTime: Math.floor(Date.now() / 1000) };
+    else if (path === '/api/decks') json = { decks: [] };
+    else json = {};
+    return route.fulfill({ json });
+  });
+  await page.goto(origin + '/events');
+  await page.getByRole('button', { name: /Rematch fixture/ }).click();
+  await page.getByRole('button', { name: 'Pair next round' }).click();
+  await expect(page.getByRole('heading', { name: 'Proposed round 2' })).toBeVisible();
+  await expect(page.getByText('Player One vs. Player Two (rematch)')).toBeVisible();
+  await page.getByRole('button', { name: 'Approve pairings' }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: 'test-results/atlas-v2-review/rematch-1440.png' });
+  expect(pairingWrites).toBe(1);
+  await page.getByRole('button', { name: 'Approve pairings' }).click();
+  await expect.poll(() => pairingWrites).toBe(2);
+  expect(approvalBody?.acceptConflict).toBe(true);
+  console.log('PASS Proposed rematch pairings require explicit approval.');
+  await page.close();
 } finally { await browser.close(); }

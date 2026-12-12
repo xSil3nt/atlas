@@ -356,6 +356,12 @@ async function checkMode(mode, catalog) {
   assert.equal(rematchConflict.response.status, 409, `${mode}: remaining two should trigger a rematch conflict`);
   assert.equal(rematchConflict.response.headers.get('X-Atlas-Pairing-Conflict'), 'true',
     `${mode}: rematch conflict should be explicit`);
+  const proposal = rematchConflict.payload.proposedRound;
+  assert.equal(proposal.number, 2);
+  assert.equal(proposal.tables.length, 1);
+  assert.equal(proposal.tables[0].rematch, true);
+  assert.deepEqual(new Set([proposal.tables[0].player1, proposal.tables[0].player2]),
+    new Set([liveMatch.player1.name, liveMatch.player2.name]));
   const secondPair = expectStatus(await request(`${path}/rounds`, 'admin', 'POST', {
     ...secondPairBody, acceptConflict: true,
   }), 200, `${mode}: explicitly accept unavoidable rematch`);

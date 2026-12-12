@@ -2246,6 +2246,12 @@ body > header:has(#atlas-menu[open]) { z-index: 95; }
 .event-dashboard__match-rules > label { display: flex; align-items: center; gap: .45rem; }
 .event-dashboard__roster ul { list-style: none; margin-top: .4rem; padding: 0; }
 .event-dashboard__roster li { padding-block: .2rem; }
+.event-dashboard__roster li button { margin-inline-start: .5rem; }
+.event-dashboard__rounds h5 { margin: .65rem 0 .35rem; font-size: .85rem; }
+.event-dashboard__match { padding: .45rem 0; border-top: 1px solid var(--border); }
+.event-dashboard__match button { margin-top: .35rem; }
+.event-dashboard__proposal { margin: .55rem 0; padding: .25rem .65rem .65rem; border-left: 2px solid var(--accent); }
+.event-dashboard__proposal ol { margin: .4rem 0 .55rem; padding-inline-start: 1.4rem; }
 
 .atlas-deck-sections { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.1rem; margin-bottom: 1rem; }
 .atlas-deck-section ul, .event-builder-section ul { list-style: none; padding: 0; margin-bottom: .35rem; }

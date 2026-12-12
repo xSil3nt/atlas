@@ -184,6 +184,7 @@ async function createRound(request, env, eventId) {
   const prior = await priorOperation(env, admin.id, action, body, { acceptConflict: body.acceptConflict === true });
   if (prior) return json(prior);
   const event = await eventFor(env, eventId);
+  if (event.revision !== body.expectedRevision) throw new HttpError(409, 'The event changed. Refresh and retry.');
   if (!['locked', 'rounds'].includes(event.status)) throw new HttpError(409, 'The event is not ready for pairings.');
   const previous = await env.DB.prepare(`SELECT round_number, status FROM rounds WHERE event_id = ? ORDER BY round_number DESC LIMIT 1`)
     .bind(eventId).first();
@@ -193,7 +194,7 @@ async function createRound(request, env, eventId) {
   if (!Number.isSafeInteger(totalRounds) || totalRounds < 1 || roundNumber > totalRounds) {
     throw new HttpError(409, 'All configured rounds have already been paired.');
   }
-  const players = await env.DB.prepare(`SELECT user_id AS id, seed FROM entrants
+  const players = await env.DB.prepare(`SELECT user_id AS id, seed, public_name AS name FROM entrants
     WHERE event_id = ? AND status = 'checked_in' ORDER BY seed LIMIT 32`).bind(eventId).all();
   if (players.results.length < 2) throw new HttpError(409, 'At least two checked-in players are required.');
   const past = await env.DB.prepare(`SELECT m.result, s1.user_id AS player1Id, s2.user_id AS player2Id,
@@ -210,8 +211,14 @@ async function createRound(request, env, eventId) {
   })), { round: roundNumber, seed: eventId + ':' + roundNumber,
     scoring: event.settings.scoring || { win: 3, draw: 1, loss: 0 } });
   if (pairings.conflict && body.acceptConflict !== true) {
-    throw new HttpError(409, 'Rematches could not be avoided. Review the proposed pairings and retry with explicit approval.',
-      { 'X-Atlas-Pairing-Conflict': 'true' });
+    const names = new Map(players.results.map(player => [player.id, player.name]));
+    const tables = pairings.pairs.map(({ player1Id, player2Id }) => ({
+      player1: names.get(player1Id),
+      player2: names.get(player2Id) ?? null,
+      rematch: pairings.rematches.some(pair => pair.player1Id === player1Id && pair.player2Id === player2Id),
+    }));
+    return json({ error: 'A rematch-free pairing is unavailable.', proposedRound: { number: roundNumber, tables } },
+      409, { 'X-Atlas-Pairing-Conflict': 'true' });
   }
   const operation = await beginOperation(env, admin.id, action, body,
     { acceptConflict: body.acceptConflict === true });

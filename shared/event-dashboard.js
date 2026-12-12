@@ -9,7 +9,7 @@ const el = (tag, text, className) => {
   return node;
 };
 const dateText = value => value ? new Date(Number(value) * 1000).toLocaleString() : 'Not set';
-const label = value => String(value ?? '').replaceAll('-', ' ').replace(/\b\w/g, c => c.toUpperCase());
+const label = value => String(value ?? '').replace(/[-_]/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 const eventStatus = value => ({ registration: 'Registration open', checkin: 'Check-in', building: 'Deck building' })[value] ?? label(value);
 
 /** Mount the event list and its selected event details into a page-owned element. */
@@ -239,7 +239,9 @@ export function mountEventDashboard(root, { onBuild = null, catalogSha = null } 
             const p2 = match.player2?.name || 'Bye';
             const tableNumber = match.table ?? match.matchNumber ?? match.number;
             row.append(el('p', `Table ${tableNumber}: ${p1} vs ${p2} · ${label(match.status)}`));
-            if (match.result) row.append(el('p', `Result: ${label(match.result)}`));
+            const outcome = { winner1: `${p1} won`, winner2: `${p2} won`, forfeit1: `${p1} won by forfeit`,
+              forfeit2: `${p2} won by forfeit`, draw: 'Draw', bye: `${p1} received a bye` };
+            if (match.result) row.append(el('p', outcome[match.result]));
             if (match.deadline) {
               const countdown = el('time', '', 'event-dashboard__countdown');
               countdown.dateTime = new Date(Number(match.deadline) * 1000).toISOString();
@@ -280,7 +282,6 @@ export function mountEventDashboard(root, { onBuild = null, catalogSha = null } 
                 }).then(loadRounds).catch(error => showMessage(error.message));
               }));
             }
-            if (isAdmin && match.status === 'final') row.append(el('span', 'Confirmed'));
             group.append(row);
           }
           if (isAdmin && round.status === 'open') {
@@ -303,19 +304,30 @@ export function mountEventDashboard(root, { onBuild = null, catalogSha = null } 
         }
         const roundCount = Number(event.settings?.roundCount ?? event.settings?.round_count ?? 1);
         if (isAdmin && ['locked', 'rounds'].includes(event.status) && (roundData.rounds || []).length < roundCount) {
+          const proposal = el('section', null, 'event-dashboard__proposal');
+          proposal.hidden = true;
           const pairNext = async (acceptConflict = false) => {
             try {
               await accountRequest(`/api/events/${encodeURIComponent(event.id)}/rounds`, {
                 method: 'POST', body: { expectedRevision: roundData.revision, idempotencyKey: crypto.randomUUID(), ...(acceptConflict ? { acceptConflict: true } : {}) },
               });
+              showMessage('');
               await loadRounds();
             } catch (error) {
-              if (!acceptConflict && error.message.includes('Rematches could not be avoided')
-                && window.confirm('A rematch-free pairing is unavailable. Approve the deterministic pairing and continue?')) return pairNext(true);
-              showMessage(error.message);
+              const round = error.data?.proposedRound;
+              if (acceptConflict || !round) return showMessage(error.message);
+              showMessage('');
+              const tables = el('ol');
+              for (const { player1, player2, rematch } of round.tables) {
+                const matchup = player2 ? `${player1} vs. ${player2}` : `${player1} (bye)`;
+                tables.append(el('li', rematch ? `${matchup} (rematch)` : matchup));
+              }
+              proposal.replaceChildren(el('h5', `Proposed round ${round.number}`), el('p', error.message), tables,
+                makeButton('Approve pairings', () => pairNext(true)));
+              proposal.hidden = false;
             }
           };
-          roundsNode.append(makeButton('Pair next round', () => pairNext()));
+          roundsNode.append(makeButton('Pair next round', () => pairNext()), proposal);
         }
         standingsNode.replaceChildren(el('h5', 'Standings'));
         const table = document.createElement('table');
