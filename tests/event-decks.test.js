@@ -25,7 +25,7 @@ function catalog({ mainCount = 15 } = {}) {
   };
 }
 
-function fixture(mode = 'pack', count = 3) {
+function fixture(mode = 'pack', count = 3, mainCount = 15) {
   const sql = new DatabaseSync(':memory:');
   for (const file of ['0001_catalog.sql', '0002_accounts.sql', '0005_events.sql', '0006_event_receipts.sql']) {
     sql.exec(readFileSync(new URL(`../migrations/${file}`, import.meta.url), 'utf8'));
@@ -43,7 +43,7 @@ function fixture(mode = 'pack', count = 3) {
   const settings = JSON.stringify({ title: 'Test event', pack_count: count, deck_reveal_policy: 'after_event' });
   sql.prepare('INSERT INTO users(id, discord_id, display_name) VALUES (?, ?, ?)').run(userId, '123456789012345678', 'Player');
   sql.prepare('INSERT INTO sessions(token_hash, user_id, expires_at) VALUES (?, ?, unixepoch()+600)').run(tokenHash, userId);
-  sql.prepare('INSERT INTO catalog_versions(sha, catalog) VALUES (?, ?)').run(sha, JSON.stringify(catalog()));
+  sql.prepare('INSERT INTO catalog_versions(sha, catalog) VALUES (?, ?)').run(sha, JSON.stringify(catalog({ mainCount })));
   sql.prepare(`INSERT INTO events(id, admin_id, mode, settings, catalog_sha, rules_version, status, build_deadline)
     VALUES (?, ?, ?, ?, ?, 'atlas-deck-v1', 'building', unixepoch()+3600)`)
     .run(eventId, userId, mode, settings, sha);
@@ -153,7 +153,8 @@ test('a submission that loses the race to event lock is not committed', async ()
 });
 
 test('Limited submissions trust only server-granted inventory', async () => {
-  const f = await fixture('pack', 6);
+  const mainCount = 100;
+  const f = await fixture('pack', 6, mainCount);
   await route(f, `/api/events/${eventId}/packs`, 'POST', {});
   let inventory = {};
   for (let index = 0; index < 6; index++) {
@@ -169,7 +170,7 @@ test('Limited submissions trust only server-granted inventory', async () => {
     if (!remaining) break;
   }
   assert.equal(remaining, 0);
-  const unowned = Array.from({ length: 100 }, (_, i) => `Blood/${i}.png`).find(path => !inventory[path]);
+  const unowned = Array.from({ length: mainCount }, (_, i) => `Blood/${i}.png`).find(path => !inventory[path]);
   assert.ok(unowned);
   const originalPath = Object.keys(main)[0];
   if (main[originalPath] === 1) delete main[originalPath];
