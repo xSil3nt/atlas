@@ -88,6 +88,12 @@ test('Limited allocation is durable, hidden until opened, and duplicate opens re
   assert.equal(details.entrant.packsOpened, 1);
   assert.deepEqual(details.entrant.inventory, firstBody.inventory);
   assert.deepEqual(details.entrant.lastPack, firstBody.pack);
+
+  // Simulate a response lost after the database committed the reveal.
+  await route(f, `/api/events/${eventId}/packs/0/open`, 'POST', {});
+  const afterLostResponse = await route(f, `/api/events/${eventId}/packs/0/open`, 'POST', {});
+  assert.deepEqual(await afterLostResponse.json(), firstBody);
+  assert.equal(f.sql.prepare('SELECT opened_count FROM allocations').get().opened_count, 1);
 });
 
 test('submitted snapshot uses shared validation, digest receipts are repeat-safe, and revisions reject stale edits', async () => {
@@ -110,6 +116,9 @@ test('submitted snapshot uses shared validation, digest receipts are repeat-safe
   assert.deepEqual((await verification.json()).submission, {
     revision: 1, submittedAt: result.submission.submittedAt, digest: result.submission.digest, revealed: false,
   });
+  await assert.rejects(eventDecksRoute(
+    request(`/api/verify/${'f'.repeat(64)}`, 'GET', {}), f.env, new URL(`/api/verify/${'f'.repeat(64)}`, origin),
+  ), { status: 404 });
   f.sql.prepare("UPDATE events SET status='completed' WHERE id=?").run(eventId);
   const revealed = await eventDecksRoute(request(`/api/verify/${token}`, 'GET', {}), f.env, new URL(`/api/verify/${token}`, origin));
   const publicRecord = await revealed.json();
@@ -119,6 +128,65 @@ test('submitted snapshot uses shared validation, digest receipts are repeat-safe
 
   const changed = Object.fromEntries(Array.from({ length: 14 }, (_, i) => [`Blood/${i}.png`, i < 2 ? 2 : 3]));
   await assert.rejects(route(f, `/api/events/${eventId}/submission`, 'PUT', { ...body, deck: { main: changed, resource } }), { status: 409 });
+});
+
+test('a submission that loses the race to event lock is not committed', async () => {
+  const f = await fixture('normal');
+  const main = Object.fromEntries(Array.from({ length: 14 }, (_, i) => [`Blood/${i}.png`, i === 13 ? 1 : 3]));
+  const body = { expectedRevision: 0, deck: { main, resource: { 'Resource/Common.png': 20 } } };
+  const prepare = f.env.DB.prepare;
+  f.env.DB.prepare = query => {
+    const statement = prepare(query);
+    if (!query.includes('INSERT INTO submissions')) return statement;
+    return { bind: (...values) => {
+      const bound = statement.bind(...values);
+      return { first: async () => {
+        f.sql.prepare("UPDATE events SET status='locked', revision=revision+1 WHERE id=?").run(eventId);
+        return bound.first();
+      } };
+    } };
+  };
+
+  await assert.rejects(route(f, `/api/events/${eventId}/submission`, 'PUT', body), { status: 409 });
+  assert.equal(f.sql.prepare('SELECT count(*) AS n FROM submissions').get().n, 0);
+  assert.equal(f.sql.prepare('SELECT status FROM events WHERE id=?').get(eventId).status, 'locked');
+});
+
+test('Limited submissions trust only server-granted inventory', async () => {
+  const f = await fixture('pack', 6);
+  await route(f, `/api/events/${eventId}/packs`, 'POST', {});
+  let inventory = {};
+  for (let index = 0; index < 6; index++) {
+    const opened = await route(f, `/api/events/${eventId}/packs/${index}/open`, 'POST', {});
+    inventory = (await opened.json()).inventory;
+  }
+  const main = {};
+  let remaining = 25;
+  for (const [path, count] of Object.entries(inventory).filter(([path]) => path.startsWith('Blood/'))) {
+    const used = Math.min(count, remaining);
+    if (used) main[path] = used;
+    remaining -= used;
+    if (!remaining) break;
+  }
+  assert.equal(remaining, 0);
+  const unowned = Array.from({ length: 100 }, (_, i) => `Blood/${i}.png`).find(path => !inventory[path]);
+  assert.ok(unowned);
+  const originalPath = Object.keys(main)[0];
+  if (main[originalPath] === 1) delete main[originalPath];
+  else main[originalPath]--;
+  main[unowned] = 1;
+  const body = { expectedRevision: 0, inventory: { [unowned]: 99 }, deck: { main, resource: { 'Resource/Common.png': 10 } } };
+  const rejected = await route(f, `/api/events/${eventId}/submission`, 'PUT', body);
+  assert.equal(rejected.status, 422);
+  assert.ok((await rejected.json()).errors.some(error => error.code === 'ownership_limit' && error.path === unowned));
+  assert.equal(f.sql.prepare('SELECT count(*) AS n FROM submissions').get().n, 0);
+
+  main[originalPath] = (main[originalPath] || 0) + 1;
+  delete main[unowned];
+  const accepted = await route(f, `/api/events/${eventId}/submission`, 'PUT', {
+    expectedRevision: 0, inventory: { [unowned]: 99 }, deck: { main, resource: { 'Resource/Common.png': 10 } },
+  });
+  assert.equal(accepted.status, 200);
 });
 
 test('withdrawn players cannot open packs and pack content stays immutable', async () => {
