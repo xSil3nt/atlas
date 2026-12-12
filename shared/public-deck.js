@@ -54,11 +54,11 @@ export async function mountPublicDeck(root, { path, currentCatalog, getWorkingDe
     const receipt = result.submission;
     const shared = result.deck;
     const deck = receiptPage ? receipt.deck : shared.contents;
-    const sha = receiptPage ? receipt.catalogSha : shared.catalogSha;
+    const sha = receiptPage ? result.event.catalogSha : shared.catalogSha;
     const mode = receiptPage ? result.event.mode : shared.mode;
-    const catalogue = sha && sha !== currentCatalog?.sha
+    const catalogue = deck && sha && sha !== currentCatalog?.sha
       ? await read('/api/cards/' + encodeURIComponent(sha)).catch(() => null) : currentCatalog;
-    const cards = new Map([...Object.values(catalogue?.decks ?? {}).flat(), ...catalogue?.resources ?? []]
+    const cards = new Map([...Object.values(catalogue?.decks ?? {}).flat(), ...(catalogue?.resources ?? [])]
       .map(card => [identity(card), card]));
     const modeName = MODE_DETAILS.find(item => item.id === mode)?.name;
     body.replaceChildren(heading);

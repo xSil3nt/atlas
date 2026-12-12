@@ -83,7 +83,17 @@ try {
   await context.close();
 
   const failure = await browser.newPage();
+  const bundled = await failure.request.get(origin + '/catalog-fallback.json');
+  if (bundled.ok() && bundled.headers()['content-type']?.includes('application/json')) {
+    const fallback = await browser.newPage();
+    await fallback.route('**/api/cards', route => route.fulfill({ status: 502, body: '{}' }));
+    await fallback.goto(origin + '/?mode=normal');
+    await expect(fallback.locator('#catalog-status')).toBeVisible();
+    await expect(fallback.locator('#grid .card-slot').first()).toBeVisible();
+    await fallback.close();
+  }
   await failure.route('**/api/cards', route => route.fulfill({ status: 502, body: '{}' }));
+  await failure.route('**/catalog-fallback.json', route => route.fulfill({ status: 502, body: '{}' }));
   await failure.goto(origin + '/packs/');
   await expect(failure.locator('#error')).toContainText('could not be reached');
   await expect(failure.locator('#primary')).toBeDisabled();
