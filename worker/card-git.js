@@ -1,0 +1,170 @@
+const owner = 'xSil3nt';
+const repository = 'lifestitchr-cards';
+const branch = 'main';
+const apiRoot = `https://api.github.com/repos/${owner}/${repository}`;
+const appRoot = 'https://api.github.com/app/installations';
+const apiVersion = '2022-11-28';
+
+function base64url(bytes) {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+}
+
+function pemBytes(pem) {
+  const body = pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g, '');
+  const binary = atob(body);
+  return Uint8Array.from(binary, char => char.charCodeAt(0));
+}
+
+export async function createInstallationToken(env, { fetchImpl = fetch, now = Date.now } = {}) {
+  const appId = String(env.GITHUB_APP_ID ?? '');
+  const installationId = String(env.GITHUB_INSTALLATION_ID ?? '');
+  const privateKey = String(env.GITHUB_APP_PRIVATE_KEY ?? '').replaceAll('\\n', '\n');
+  if (!/^\d+$/.test(appId) || !/^\d+$/.test(installationId) || !privateKey) {
+    throw new Error('GitHub App configuration is incomplete.');
+  }
+
+  const issuedAt = Math.floor(now() / 1000) - 30;
+  const header = base64url(new TextEncoder().encode(JSON.stringify({ alg: 'RS256', typ: 'JWT' })));
+  const claims = base64url(new TextEncoder().encode(JSON.stringify({
+    iat: issuedAt,
+    exp: issuedAt + 8 * 60,
+    iss: appId,
+  })));
+  const unsigned = `${header}.${claims}`;
+  const key = await crypto.subtle.importKey('pkcs8', pemBytes(privateKey), {
+    name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256',
+  }, false, ['sign']);
+  const signature = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(unsigned));
+  const jwt = `${unsigned}.${base64url(new Uint8Array(signature))}`;
+  const response = await fetchImpl(`${appRoot}/${installationId}/access_tokens`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${jwt}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': apiVersion },
+    body: JSON.stringify({
+      repositories: [repository],
+      permissions: { contents: 'write' },
+    }),
+    signal: AbortSignal.timeout(8000),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || typeof result.token !== 'string') throw githubError(response, result);
+  return { token: result.token, expiresAt: result.expires_at };
+}
+
+function githubError(response, body) {
+  const message = typeof body?.message === 'string' ? body.message : 'GitHub request failed.';
+  const error = new Error(message);
+  error.status = response.status;
+  error.documentationUrl = body?.documentation_url;
+  return error;
+}
+
+async function request(path, token, { fetchImpl = fetch, method = 'GET', body, signal } = {}) {
+  const response = await fetchImpl(`${apiRoot}${path}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': apiVersion,
+      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    signal: signal ?? AbortSignal.timeout(8000),
+  });
+  const result = response.status === 204 ? null : await response.json().catch(() => null);
+  if (!response.ok) throw githubError(response, result);
+  return result;
+}
+
+export async function readCardHead(token, options = {}) {
+  const result = await request(`/git/ref/heads/${branch}`, token, options);
+  return result?.object?.sha;
+}
+
+function safePath(path) {
+  if (typeof path !== 'string' || path.startsWith('/') || path.includes('\\') || path.normalize('NFC') !== path) return false;
+  const segments = path.split('/');
+  if (segments.some(part => !part || part === '.' || part === '..')) return false;
+  return path === 'metadata.json' || path.startsWith('cards/');
+}
+
+export async function readCardFile(token, path, ref, options = {}) {
+  if (!safePath(path)) throw new Error('Card file path is not allowed.');
+  const query = new URLSearchParams({ path, ref: ref ?? branch });
+  return request(`/contents/${query.get('path').split('/').map(encodeURIComponent).join('/')}?${new URLSearchParams({ ref: query.get('ref') })}`, token, options);
+}
+
+function fileContent(value) {
+  if (typeof value === 'string') return { content: value, encoding: 'utf-8' };
+  if (value && typeof value.content === 'string') return { content: value.content, encoding: value.encoding ?? 'utf-8' };
+  if (value && typeof value.sha === 'string') return { sha: value.sha, mode: value.mode ?? '100644', type: 'blob' };
+  throw new Error('Each card change must contain file content, a blob SHA, or null for removal.');
+}
+
+export async function prepareCardCommit({ token, baseSha, changes, message, fetchImpl = fetch }) {
+  if (!/^[a-f0-9]{40}$/.test(baseSha ?? '')) throw new Error('A valid base catalogue revision is required.');
+  if (!token) throw new Error('A GitHub installation token is required.');
+  if (typeof message !== 'string' || !message.trim() || message.length > 120) throw new Error('A short commit message is required.');
+  const entries = Array.isArray(changes) ? changes : Object.entries(changes ?? {}).map(([path, value]) => ({ path, value }));
+  if (!entries.length || entries.length > 100) throw new Error('Provide between 1 and 100 card file changes.');
+  const normalized = entries.map(entry => {
+    const path = entry.path;
+    const value = Object.hasOwn(entry, 'value') ? entry.value : entry.content;
+    if (!safePath(path)) throw new Error('Card file path is not allowed.');
+    if (value === null) return { path, sha: null };
+    const file = fileContent(value);
+    if (file.content !== undefined && file.encoding === 'utf-8') file.content = btoa(unescape(encodeURIComponent(file.content)));
+    return { path, ...file };
+  });
+
+  const headSha = await readCardHead(token, { fetchImpl });
+  if (headSha !== baseSha) {
+    const error = new Error('The card repository changed. Reload the catalogue and review your edits.');
+    error.status = 409;
+    error.currentSha = headSha;
+    throw error;
+  }
+  const base = await request(`/git/commits/${baseSha}`, token, { fetchImpl });
+  const tree = await request('/git/trees', token, {
+    fetchImpl, method: 'POST', body: { base_tree: base.tree.sha, tree: normalized },
+  });
+  const commit = await request('/git/commits', token, {
+    fetchImpl,
+    method: 'POST',
+    body: { message: message.trim(), tree: tree.sha, parents: [baseSha] },
+  });
+  return { baseSha, commitSha: commit.sha, treeSha: tree.sha, message: message.trim() };
+}
+
+export async function advanceCardRef(token, commitSha, { fetchImpl = fetch } = {}) {
+  if (!/^[a-f0-9]{40}$/.test(commitSha ?? '')) throw new Error('A valid candidate commit is required.');
+  const ref = await request(`/git/refs/heads/${branch}`, token, {
+    fetchImpl, method: 'PATCH', body: { sha: commitSha, force: false },
+  });
+  return ref.object.sha;
+}
+
+export async function commitCardChanges({ token, baseSha, changes, message, fetchImpl = fetch, recordCandidate }) {
+  const candidate = await prepareCardCommit({ token, baseSha, changes, message, fetchImpl });
+  if (recordCandidate) await recordCandidate(candidate);
+  const headSha = await advanceCardRef(token, candidate.commitSha, { fetchImpl });
+  return { ...candidate, headSha };
+}
+
+export async function isCommitOnBranch(token, commitSha, headSha, options = {}) {
+  if (!/^[a-f0-9]{40}$/.test(commitSha ?? '') || !/^[a-f0-9]{40}$/.test(headSha ?? '')) return false;
+  const result = await request(`/compare/${commitSha}...${headSha}`, token, options);
+  return result?.status === 'ahead' || result?.status === 'identical';
+}
+
+export async function inspectCommit(token, sha, options = {}) {
+  if (!/^[a-f0-9]{40}$/.test(sha ?? '')) throw new Error('A valid commit revision is required.');
+  const commit = await request(`/git/commits/${sha}`, token, options);
+  return {
+    sha: commit.sha,
+    parents: (commit.parents ?? []).map(parent => parent.sha),
+    message: commit.message,
+    treeSha: commit.tree?.sha,
+  };
+}
