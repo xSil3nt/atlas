@@ -47,6 +47,8 @@ Use these operator-set response thresholds as early warnings, not Cloudflare pro
 
 For high CPU or D1 read use, identify the route and query from metrics/logs, reproduce against local or sandbox data, add bounded pagination and appropriate indexes, avoid full-table scans, and split heavy operations into bounded requests. Do not repeatedly retry quota failures. Preserve pending deck edits for user reconciliation; pause event starts and affected writes until the service is healthy. Free-tier behavior and live CPU have not yet been measured in a deployed rehearsal.
 
+Set the Worker variable `ATLAS_PAUSE_POLLING=1` to stop automatic event status reads while leaving manual refresh available. Set `ATLAS_PAUSE_WRITES=1` during recovery to pause API changes while keeping reads and sign-out available. Restore each variable to `0` after checking the authoritative database. If Cloudflare's hard limit has already stopped invocations, these flags cannot restore service before quota recovery.
+
 ## Backup and restore
 
 Before every production migration and major tournament, create a D1 SQL export to a private path outside the repository, encrypt it at rest, restrict access, and record its timestamp, deployed Git SHA, catalogue SHA, and event state. Confirm the export file exists and is non-empty without printing its contents. Do not place an export under `atlas/`, `.wrangler/`, or a synced/public folder.
@@ -106,3 +108,7 @@ Mark an item complete only with evidence from the corresponding environment. A l
 - [ ] Any missing evidence is listed and accepted before release approval.
 
 **Production cutover approval is pending.** Wrangler account verification, isolated test credentials, test Worker deployment, backup and restore rehearsal, deployed quota/CPU checks, and live acceptance remain open.
+
+## Release note
+
+Atlas adds Discord accounts, named decks on this device or in the cloud, share links you can revoke, and hosted tournaments in Constructed, Limited, and Anarchy. Tournament packs and submitted deck lists are recorded separately from casual play. Guests can still build decks, open packs, and export TTSim sheets.

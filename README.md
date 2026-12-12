@@ -31,6 +31,11 @@ the lifetime of that environment's receipts.
 dry-run. See the [operations runbook](docs/operations.md) for free-tier setup,
 backup, sandbox verification, and the production approval gate.
 
+After `npm run build:worker`, `npm run check:events` runs all three modes
+against a separate temporary Worker and local D1 database. With integrated
+dev running, `npm run check:atlas-ui` covers the menu, library, events, and
+editor at phone and desktop widths with mocked accounts and editor data.
+
 ## Modes
 
 - Constructed: all cards, standard copy limits.

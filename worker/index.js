@@ -18,6 +18,12 @@ export default {
     try {
       if (path === '/api' || path.startsWith('/api/')) {
         if (env.APP_ORIGIN && url.origin !== env.APP_ORIGIN) throw new HttpError(404, 'Not found.');
+        if (env.ATLAS_PAUSE_WRITES === '1' && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method) && path !== '/api/logout') {
+          throw new HttpError(503, 'Atlas is temporarily accepting reads only.', { 'Retry-After': '120' });
+        }
+        if (env.ATLAS_PAUSE_POLLING === '1' && /^\/api\/events\/[a-f0-9]{64}\/status$/.test(path)) {
+          throw new HttpError(503, 'Automatic event updates are paused. Refresh the event manually.', { 'Retry-After': '120' });
+        }
         if (path === '/api/cards') {
           if (request.method !== 'GET') throw new HttpError(405, 'Use GET to load cards.');
           return await cards(request, env);
@@ -38,7 +44,7 @@ export default {
           ?? json({ error: 'Not found.' }, 404);
       }
       if (legacyMode(path) || path.startsWith('/share/') || path.startsWith('/verify/')) {
-        const html = await env.ASSETS.fetch(new Request(new URL('/index.html', url), request));
+        const html = await env.ASSETS.fetch(new Request(new URL('/', url), request));
         const shared = /^\/share\/([a-f0-9]{64})$/.exec(path);
         if (shared && request.method === 'GET' && url.origin === env.APP_ORIGIN) {
           const api = new URL('/api/shared-decks/' + shared[1], url);

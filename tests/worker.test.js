@@ -10,7 +10,7 @@ test('legacy routes use the Atlas entry while retired APIs return JSON 404', asy
   const env = { ASSETS: { fetch: request => new Response(new URL(request.url).pathname) } };
   for (const path of ['/packs?mode=normal', '/packs/index.html', '/anarchy', '/anarchy.html']) {
     const response = await worker.fetch(new Request(origin + path), env);
-    assert.equal(await response.text(), '/index.html');
+    assert.equal(await response.text(), '/');
   }
   for (const path of ['/api', '/api/refresh', '/api/unknown']) {
     const response = await worker.fetch(new Request(origin + path, { headers: { Accept: 'text/html' } }), env);
@@ -43,4 +43,15 @@ test('Worker upload forwards the maximum-size sheet and checks the public origin
   assert.deepEqual(await (await uploadAtlas(upload(), env, provider)).json(), { url });
   altered = true;
   await assert.rejects(uploadAtlas(upload(), env, provider), { status: 502 });
+});
+
+test('maintenance flags pause writes and automatic event updates before using D1', async () => {
+  const env = { APP_ORIGIN: origin, ATLAS_PAUSE_WRITES: '1', ATLAS_PAUSE_POLLING: '1' };
+  const upload = await worker.fetch(new Request(origin + '/api/atlas-upload', { method: 'POST' }), env);
+  const poll = await worker.fetch(new Request(origin + '/api/events/' + 'a'.repeat(64) + '/status'), env);
+  assert.equal(upload.status, 503);
+  assert.equal(poll.status, 503);
+  assert.equal(poll.headers.get('Retry-After'), '120');
+  const me = await worker.fetch(new Request(origin + '/api/me'), env);
+  assert.deepEqual(await me.json(), { user: null });
 });
