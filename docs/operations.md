@@ -5,9 +5,9 @@ This runbook records the current Atlas v2 setup and the steps still required bef
 ## Current verified state
 
 - The Cloudflare dashboard showed the account on the Workers Free plan. An empty D1 database named `atlas-sandbox` was created and verified. Its binding ID was recorded from the database detail page. Keep it in the sandbox-only Wrangler configuration.
-- Wrangler was not authenticated (`wrangler whoami` has not been completed). No production D1 database was created or verified.
-- `wrangler.jsonc` currently binds `DB` to the local-only placeholder database ID and name `atlas-local`. Local D1 migrations `0001` and `0002` were applied; migration `0003` was added afterwards, so apply all migrations locally before relying on the current schema.
-- Local tests, a Vite build, and Worker dry-run passed as recorded in the handoff. OAuth and GitHub were mocked. No live TTSim import, remote migration, Worker deployment, production OAuth, live card-repository edit, or DNS change was performed.
+- Wrangler is awaiting account authorization. The free `atlas-prod` database exists with no schema or data. The two D1 binding IDs are in the private release record.
+- `wrangler.jsonc` binds `DB` to the local-only placeholder database ID and name `atlas-local`. Migrations `0001` through `0007` applied locally.
+- The local Wrangler and D1 rehearsal completed one fixture event in each mode. It exercised concurrent joins, check-ins, Limited opens, deck registration, a bye, player reports, event completion, receipt reveal, and results export. OAuth and GitHub were mocked. Live TTSim import, deployed rehearsal, and production acceptance remain open.
 - Vercel showed the active production deployment at commit `d6ccaab`. Cloudflare showed the Atlas record as a DNS-only CNAME. The exact rollback values were saved outside the repository. The live cards API returned HTTP 200. Keep the current Vercel site serving `atlas.shazin.dev` until approved cutover.
 - `wrangler.jsonc` sets `workers_dev` and `preview_urls` to `false`, and the declared application origin is `https://atlas.shazin.dev`. Do not enable an alternate public origin for a rehearsal.
 
@@ -17,7 +17,7 @@ This runbook records the current Atlas v2 setup and the steps still required bef
 | --- | --- | --- | --- |
 | Local | `atlas-local`, local Wrangler state only | Local Vite / `wrangler dev` at loopback | Automated tests, migrations, development fixtures. Use only fake OAuth/Git credentials and fixture repositories. |
 | Sandbox | Cloudflare `atlas-sandbox` (empty during inspection) | Isolated test Worker with no production route. Use separate test OAuth callback and GitHub App/repository. | Manual integration and restoration rehearsal. Use sandbox credentials and fixture data. |
-| Production | Not yet created or configured | Existing Vercel deployment currently preserves the public hostname; Cloudflare Worker route/custom domain is not configured | No production writes or traffic switch until release approval. |
+| Production | Cloudflare `atlas-prod` (empty and unbound during inspection) | Existing Vercel deployment serves the public hostname | Release approval required for remote migrations, deployment and traffic switch. |
 
 Before remote operations, inspect `wrangler.jsonc` and confirm the selected environment, account, Worker, binding name and database ID in the command output. Never use `--remote` while the binding still points at `atlas-local`'s placeholder ID. Keep the sandbox and production bindings separate in checked-in configuration; secrets belong in `.dev.vars` locally or Wrangler secrets for the matching Worker, never in `VITE_*`, Git, screenshots, or logs. `.dev.vars.example` contains names only.
 
@@ -57,7 +57,7 @@ Command shape (replace `DB` with the reviewed production database selector and u
 npx wrangler d1 export DB --remote --output="<private-backup-path>"
 ```
 
-No production database exists yet, so this command is a future procedure and must not be run against the current placeholder binding. For a restore rehearsal, create/use an isolated sandbox database, apply the matching migrations there, and import the protected SQL export with Wrangler D1 execute against that sandbox only. Verify schema, row counts, sample decks, pack allocations, event matches/results, and access behavior before treating the rehearsal as successful. Keep the original export intact. D1 Time Travel supports recent recovery within the current Free retention window; it does not replace an encrypted export. [D1 Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/)
+Use this command after selecting the reviewed production binding. For a full-schema restore, import the protected SQL export into an empty isolated database. For a data-only export, apply matching migrations to the isolated target before importing. Verify schema, row counts, sample decks, pack allocations, event matches/results, and access behavior. Keep the original export intact. A fixture SQL export from local D1 was imported into a second empty local D1 database and read back. Remote recovery still requires rehearsal. [D1 Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/)
 
 After any recovery, invalidate restored sessions and reconcile account deletions, bans, and actions recorded after the backup before reopening access. Do not roll back tournament allocations to undo a UI release.
 
