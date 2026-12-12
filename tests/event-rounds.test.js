@@ -22,14 +22,21 @@ async function fixture(playerCount = 3, allowDraws = true) {
     all: async () => ({ results: sql.prepare(query).all(...values) }),
     run: async () => ({ meta: { changes: sql.prepare(query).run(...values).changes } }),
   });
+  let batchTail = Promise.resolve();
   const DB = { prepare, batch: async statements => {
-    sql.exec('BEGIN');
+    const previous = batchTail;
+    let release;
+    batchTail = new Promise(resolve => { release = resolve; });
+    await previous;
     try {
-      const results = [];
-      for (const statement of statements) results.push(await statement.run());
-      sql.exec('COMMIT');
-      return results;
-    } catch (error) { sql.exec('ROLLBACK'); throw error; }
+      sql.exec('BEGIN');
+      try {
+        const results = [];
+        for (const statement of statements) results.push(await statement.run());
+        sql.exec('COMMIT');
+        return results;
+      } catch (error) { sql.exec('ROLLBACK'); throw error; }
+    } finally { release(); }
   } };
   const ids = ['admin', ...Array.from({ length: playerCount }, (_, i) => `player${i + 1}`)];
   const tokens = [adminToken, ...playerTokens.slice(0, playerCount)];
@@ -121,6 +128,22 @@ test('pairs once, reports from both seats, records a bye, and finishes from stor
   assert.ok(exportData.matches.every(row => !('player1Id' in row) && !('player2Id' in row)));
   const csv = await call(f, `/api/events/${eventId}/export.csv`, adminToken);
   assert.match(await csv.text(), /^"Round","Table","Player 1"/);
+  f.sql.close();
+});
+
+test('simultaneous host pair clicks at one revision create only one round', async () => {
+  const f = await fixture(4);
+  const path = `/api/events/${eventId}/rounds`;
+  const outcomes = await Promise.allSettled([
+    call(f, path, adminToken, 'POST', { expectedRevision: 1, idempotencyKey: opKey(13) }),
+    call(f, path, adminToken, 'POST', { expectedRevision: 1, idempotencyKey: opKey(14) }),
+  ]);
+  const successes = outcomes.filter(outcome => outcome.status === 'fulfilled');
+  const conflicts = outcomes.filter(outcome => outcome.status === 'rejected' && outcome.reason?.status === 409);
+  assert.equal(successes.length, 1);
+  assert.equal(conflicts.length, 1);
+  assert.equal(f.sql.prepare('SELECT COUNT(*) AS n FROM rounds WHERE event_id=?').get(eventId).n, 1);
+  assert.equal(f.sql.prepare('SELECT COUNT(*) AS n FROM round_seats WHERE event_id=?').get(eventId).n, 4);
   f.sql.close();
 });
 

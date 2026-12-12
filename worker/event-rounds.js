@@ -245,9 +245,10 @@ async function createRound(request, env, eventId) {
     WHERE id=? AND revision=? AND status IN ('locked','rounds') AND EXISTS(SELECT 1 FROM rounds WHERE event_id=? AND round_number=?)`)
     .bind(eventId, body.expectedRevision, eventId, roundNumber));
   try {
-    await env.DB.batch(statements);
-    const saved = await env.DB.prepare(`SELECT revision,status FROM events WHERE id=?`).bind(eventId).first();
-    if (saved.revision !== body.expectedRevision + 1) throw new HttpError(409, 'The event changed. Refresh and retry.');
+    const writes = await env.DB.batch(statements);
+    if (writes[0].meta.changes !== 1 || writes.at(-1).meta.changes !== 1) {
+      throw new HttpError(409, 'The event changed. Refresh and retry.');
+    }
     const result = await readRounds(env, eventId, admin.id);
     result.pairingConflict = pairings.conflict;
     return json(await finishOperation(env, operation, result));
