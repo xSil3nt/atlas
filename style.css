@@ -2154,6 +2154,29 @@ body > header:has(#atlas-menu[open]) { z-index: 95; }
 .card-editor-count { margin-bottom: .4rem; }
 .card-editor-list { max-height: 65dvh; overflow-y: auto; border-block: 1px solid var(--border); }
 .card-editor-row + .card-editor-row { border-top: 1px solid var(--border); }
+.card-editor-row:has(.card-editor-bulk-select) {
+  display: grid;
+  grid-template-columns: 1.75rem minmax(0, 1fr);
+  align-items: center;
+}
+.card-editor-bulk-select { display: grid; place-items: center; }
+.card-editor-bulk:not([hidden]) {
+  display: grid;
+  gap: .5rem;
+  border-block: 1px solid var(--border);
+  padding-block: .85rem;
+  margin-bottom: 1rem;
+}
+.card-editor-bulk h2 { margin: 0; }
+.card-editor-bulk-plan { list-style: none; }
+.card-editor-bulk-plan-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: .55rem;
+  padding-block: .35rem;
+}
+.card-editor-bulk-plan-row :is(span, select) { min-width: 0; overflow-wrap: anywhere; }
 .card-editor-list .card-editor-select {
   display: grid;
   grid-template-columns: 32px minmax(0, 1fr);

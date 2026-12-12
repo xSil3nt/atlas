@@ -6,6 +6,7 @@ import { advanceCardRef, createInstallationToken, createCardBlob, isCommitOnBran
 import { bodyJson, digest, requireUser } from './auth.js';
 import { HttpError, json, readBytes } from './http.js';
 import { syncCatalog } from './catalog.js';
+import { cardPathChanges, pathKey } from './card-paths.js';
 
 const operationPattern = /^[a-zA-Z0-9_-]{1,100}$/;
 const shaPattern = /^[a-f0-9]{40}$/;
@@ -107,12 +108,15 @@ async function uploadImage(request, env) {
   const actualHash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), byte => byte.toString(16).padStart(2, '0')).join('');
   if (actualHash !== expectedHash) throw new HttpError(422, 'The uploaded image checksum does not match.');
 
-  const existing = await env.DB.prepare('SELECT base_sha, status, expires_at FROM card_editor_operations WHERE actor = ? AND operation_id = ?')
+  const existing = await env.DB.prepare('SELECT base_sha, status, expires_at, result FROM card_editor_operations WHERE actor = ? AND operation_id = ?')
     .bind(user.id, operationId).first();
-  if (existing && (existing.expires_at <= Date.now() / 1000 || existing.base_sha !== baseSha || existing.status !== 'uploading')) throw new HttpError(409, 'This operation is expired or already being saved. Start a new save.');
-  await env.DB.prepare(`INSERT INTO card_editor_operations(actor, operation_id, base_sha, status)
-    VALUES (?, ?, ?, 'uploading') ON CONFLICT(actor, operation_id) DO NOTHING`)
+  if (existing && (existing.expires_at <= Date.now() / 1000 || existing.base_sha !== baseSha || existing.status !== 'uploading'
+    || (existing.result && existing.result !== '{"kind":"editor"}'))) throw new HttpError(409, 'This operation is expired or already being saved. Start a new save.');
+  await env.DB.prepare(`INSERT INTO card_editor_operations(actor, operation_id, base_sha, status, result)
+    VALUES (?, ?, ?, 'uploading', '{"kind":"editor"}') ON CONFLICT(actor, operation_id) DO NOTHING`)
     .bind(user.id, operationId, baseSha).run();
+  await env.DB.prepare(`UPDATE card_editor_operations SET result = '{"kind":"editor"}'
+    WHERE actor = ? AND operation_id = ? AND result IS NULL AND status = 'uploading'`).bind(user.id, operationId).run();
   const count = await env.DB.prepare('SELECT count(*) AS count FROM card_editor_uploads WHERE actor = ? AND operation_id = ?')
     .bind(user.id, operationId).first();
   const samePath = await env.DB.prepare('SELECT 1 AS found FROM card_editor_uploads WHERE actor = ? AND operation_id = ? AND path = ?')
@@ -140,7 +144,8 @@ function parseChanges(changes) {
 }
 
 function payloadHash(body, changes, images) {
-  return digest(JSON.stringify({ baseSha: body.baseSha, message: body.message, changes, images: images.map(({ path, sha256 }) => ({ path, sha256 })).sort((a, b) => a.path.localeCompare(b.path)) }));
+  return digest(JSON.stringify({ baseSha: body.baseSha, message: body.message, move: body.move ?? null,
+    changes, images: images.map(({ path, sha256 }) => ({ path, sha256 })).sort((a, b) => a.path.localeCompare(b.path)) }));
 }
 
 async function recordAudit(env, actor, operationId, baseSha, commitSha) {
@@ -188,7 +193,7 @@ async function reconcile(env, actor, operationId, candidateSha) {
   }
 }
 
-async function saveChanges(request, env) {
+async function saveChanges(request, env, { revertIntent = null } = {}) {
   if (request.method !== 'POST') throw new HttpError(405, 'Use POST to save card changes.', { Allow: 'POST' });
   if (request.headers.get('Origin') !== env.APP_ORIGIN) throw new HttpError(403, 'Open Atlas to save card changes.');
   const user = await requireUser(request, env, { admin: true, write: true });
@@ -205,10 +210,11 @@ async function saveChanges(request, env) {
     if (changes.some(change => change.path === image.path)) throw new HttpError(400, 'A file cannot be changed twice.');
   }
   const hash = await payloadHash(body, changes, images);
-  await env.DB.prepare(`INSERT INTO card_editor_operations(actor, operation_id, base_sha, status)
-    VALUES (?, ?, ?, 'uploading') ON CONFLICT(actor, operation_id) DO NOTHING`).bind(user.id, operationId, body.baseSha).run();
+  await env.DB.prepare(`INSERT INTO card_editor_operations(actor, operation_id, base_sha, status, result)
+    VALUES (?, ?, ?, 'uploading', '{"kind":"editor"}') ON CONFLICT(actor, operation_id) DO NOTHING`).bind(user.id, operationId, body.baseSha).run();
   const op = await env.DB.prepare('SELECT * FROM card_editor_operations WHERE actor = ? AND operation_id = ?').bind(user.id, operationId).first();
   if (!op || op.expires_at <= Date.now() / 1000 || op.base_sha !== body.baseSha) throw new HttpError(409, 'The image upload operation expired. Start a new save.');
+  if (op.result !== (revertIntent ?? '{"kind":"editor"}')) throw new HttpError(409, 'This operation ID belongs to a different editor action.');
   if (op.payload_hash && op.payload_hash !== hash) throw new HttpError(409, 'This operation ID was already used for different changes.');
   if (op.candidate_sha) return json(await reconcile(env, user.id, operationId, op.candidate_sha));
   if (op.status !== 'uploading') throw new HttpError(409, 'This save operation cannot be resumed.');
@@ -268,15 +274,26 @@ async function saveChanges(request, env) {
   for (const path of removedPaths) {
     if (finalMetadata.cards.some(card => card.path === path)) throw new HttpError(422, 'The catalogue still references an image selected for removal.');
   }
+  const { added, retired } = cardPathChanges(metadata, finalMetadata, body.move);
+  if (added.length && !revertIntent) {
+    const reserved = await env.DB.prepare(`SELECT path FROM retired_card_paths
+      WHERE path_key IN (${added.map(() => '?').join(',')}) LIMIT 1`).bind(...added.map(pathKey)).first();
+    if (reserved) throw new HttpError(422, `Use a new artwork path. ${reserved.path} belongs to a retired catalogue entry.`);
+  }
   for (const card of finalMetadata.cards) {
     if (!repositoryPaths.has(card.path) && !uploadedPaths.has(card.path)) throw new HttpError(422, `Card art is missing: ${card.path}.`);
   }
   if (!changes.some(change => change.path === 'metadata.json') && images.length === 0 && !changes.length) throw new HttpError(400, 'No changes were provided.');
   for (const image of images) allChanges.push({ path: image.path, value: { sha: uploadByPath.get(image.path).blob_sha, mode: '100644', type: 'blob' } });
   const candidate = await prepareCardCommit({ token, baseSha: body.baseSha, changes: allChanges, message: body.message });
-  await env.DB.prepare(`UPDATE card_editor_operations SET payload_hash = ?, candidate_sha = ?, status = 'candidate', updated_at = unixepoch()
-    WHERE actor = ? AND operation_id = ? AND candidate_sha IS NULL AND (payload_hash IS NULL OR payload_hash = ?)`)
-    .bind(hash, candidate.commitSha, user.id, operationId, hash).run();
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE card_editor_operations SET payload_hash = ?, candidate_sha = ?, status = 'candidate', updated_at = unixepoch()
+      WHERE actor = ? AND operation_id = ? AND candidate_sha IS NULL AND (payload_hash IS NULL OR payload_hash = ?)`)
+      .bind(hash, candidate.commitSha, user.id, operationId, hash),
+    ...retired.map(({ path, movedTo }) => env.DB.prepare(`INSERT OR IGNORE INTO retired_card_paths(path_key, path, moved_to, candidate_sha)
+      SELECT ?, ?, ?, ? FROM card_editor_operations WHERE actor = ? AND operation_id = ? AND candidate_sha = ?`)
+      .bind(pathKey(path), path, movedTo, candidate.commitSha, user.id, operationId, candidate.commitSha)),
+  ]);
   const persisted = await env.DB.prepare('SELECT payload_hash, candidate_sha FROM card_editor_operations WHERE actor = ? AND operation_id = ?')
     .bind(user.id, operationId).first();
   if (persisted?.payload_hash !== hash || !persisted.candidate_sha) throw new HttpError(409, 'This operation ID was already used for different changes.');
@@ -284,11 +301,150 @@ async function saveChanges(request, env) {
   return json(committed);
 }
 
+async function revertPlan(token, baseSha, sourceSha, path) {
+  if (!shaPattern.test(baseSha ?? '') || !shaPattern.test(sourceSha ?? '') || validateCardPath(path, []).length) {
+    throw new HttpError(400, 'Choose a valid catalogue revision and card path.');
+  }
+  const currentSha = await head(token);
+  if (currentSha !== baseSha) throw Object.assign(new HttpError(409, 'The card repository changed. Reload before previewing a revert.'), { currentSha });
+  if (!(await isCommitOnBranch(token, sourceSha, baseSha))) throw new HttpError(422, 'The selected source revision is not an ancestor of the current catalogue.');
+  const [currentMetadata, sourceMetadata] = await Promise.all([
+    currentMetadataAt(token, baseSha), currentMetadataAt(token, sourceSha),
+  ]);
+  assertValid(validateCardCatalog(currentMetadata));
+  assertValid(validateCardCatalog(sourceMetadata));
+  const currentCard = currentMetadata.cards.find(card => card.path === path) ?? null;
+  const restoreCard = sourceMetadata.cards.find(card => card.path === path) ?? null;
+  const nextMetadata = restoreCardMetadata(currentMetadata, sourceMetadata, path);
+
+  const [currentFile, sourceFile] = await Promise.all([
+    readCardFile(token, path, baseSha).catch(error => error.status === 404 ? null : Promise.reject(error)),
+    readCardFile(token, path, sourceSha).catch(error => error.status === 404 ? null : Promise.reject(error)),
+  ]);
+  if (restoreCard && !sourceFile) throw new HttpError(422, 'The selected source revision has no artwork for this card.');
+  const changes = [];
+  if (JSON.stringify(nextMetadata) !== JSON.stringify(currentMetadata)) {
+    assertValid(validateCardCatalog(nextMetadata));
+    const repoPaths = await readCardTreePaths(token, baseSha);
+    const sourcePaths = new Set(nextMetadata.cards.map(card => card.path));
+    for (const cardPath of sourcePaths) {
+      if (!repoPaths.has(cardPath) && !(cardPath === path && sourceFile)) throw new HttpError(422, `Card art is missing: ${cardPath}.`);
+    }
+    buildCardCatalog(nextMetadata, imagePath => pinnedCardUrl(baseSha, imagePath));
+    catalogFrom(buildCardCatalog(nextMetadata, imagePath => pinnedCardUrl(baseSha, imagePath)));
+    changes.push({ path: 'metadata.json', content: JSON.stringify(nextMetadata, null, 2) });
+  }
+  const imageChanged = sourceFile?.sha !== currentFile?.sha;
+  if (imageChanged && sourceFile) {
+    const bytes = decodeGitFile(sourceFile);
+    inspectPng(bytes);
+  }
+  if (imageChanged && !sourceFile && currentFile) changes.push({ path, content: null });
+  return {
+    baseSha, sourceSha, path, currentCard, restoreCard,
+    changed: {
+      fields: [...new Set([...Object.keys(currentCard ?? {}), ...Object.keys(restoreCard ?? {})])]
+        .filter(field => JSON.stringify(currentCard?.[field]) !== JSON.stringify(restoreCard?.[field])),
+      artwork: imageChanged,
+    },
+    canRevert: changes.length > 0 || imageChanged,
+    reason: changes.length === 0 && !imageChanged ? 'This card already matches that revision.' : null,
+    changes, imageChanged: imageChanged && Boolean(sourceFile),
+    imageSha: sourceFile?.sha ?? null,
+  };
+}
+
+export function restoreCardMetadata(current, source, path) {
+  if (!current || !Array.isArray(current.cards) || !source || !Array.isArray(source.cards) || typeof path !== 'string') {
+    throw new TypeError('Expected catalogue metadata and a card path.');
+  }
+  const next = { ...current, cards: [...current.cards] };
+  const historical = source.cards.find(card => card?.path === path);
+  const index = next.cards.findIndex(card => card?.path === path);
+  if (historical) {
+    if (index >= 0) next.cards[index] = { ...historical };
+    else {
+      const historicalIndex = source.cards.findIndex(card => card?.path === path);
+      next.cards.splice(Math.min(historicalIndex, next.cards.length), 0, { ...historical });
+    }
+  } else if (index >= 0) next.cards.splice(index, 1);
+  return next;
+}
+
+async function currentMetadataAt(token, sha) {
+  const metadata = await currentMetadata(token, sha);
+  return metadata;
+}
+
+async function revertPreview(request, env, url) {
+  if (request.method !== 'GET') throw new HttpError(405, 'Use GET to preview a revert.', { Allow: 'GET' });
+  await requireUser(request, env, { admin: true });
+  const token = (await createInstallationToken(env)).token;
+  const plan = await revertPlan(token, url.searchParams.get('baseSha'), url.searchParams.get('sourceSha'), url.searchParams.get('path'));
+  const { changes, imageChanged, imageSha, ...preview } = plan;
+  return json(preview);
+}
+
+async function revertCard(request, env) {
+  if (request.method !== 'POST') throw new HttpError(405, 'Use POST to revert a card.', { Allow: 'POST' });
+  if (request.headers.get('Origin') !== env.APP_ORIGIN) throw new HttpError(403, 'Open Atlas to revert card changes.');
+  const user = await requireUser(request, env, { admin: true, write: true });
+  const body = await bodyJson(request, 20000);
+  if (typeof body.operationId !== 'string' || !operationPattern.test(body.operationId)) throw new HttpError(400, 'The revert operation ID is invalid.');
+  if (!shaPattern.test(body.baseSha ?? '') || !shaPattern.test(body.sourceSha ?? '') || typeof body.path !== 'string') {
+    throw new HttpError(400, 'Choose a valid catalogue revision and card path.');
+  }
+  const intent = JSON.stringify({ kind: 'revert', baseSha: body.baseSha, sourceSha: body.sourceSha, path: body.path });
+  const priorOperation = await env.DB.prepare('SELECT * FROM card_editor_operations WHERE actor = ? AND operation_id = ?')
+    .bind(user.id, body.operationId).first();
+  if (!priorOperation) {
+    await env.DB.prepare(`INSERT INTO card_editor_operations(actor, operation_id, base_sha, status, result)
+      VALUES (?, ?, ?, 'uploading', ?) ON CONFLICT(actor, operation_id) DO NOTHING`)
+      .bind(user.id, body.operationId, body.baseSha, intent).run();
+  }
+  const operation = await env.DB.prepare('SELECT * FROM card_editor_operations WHERE actor = ? AND operation_id = ?')
+    .bind(user.id, body.operationId).first();
+  if (!operation || operation.base_sha !== body.baseSha || operation.expires_at <= Date.now() / 1000 || operation.result !== intent) {
+    throw new HttpError(409, 'This operation ID belongs to a different or expired editor action.');
+  }
+  if (operation.candidate_sha) return json(await reconcile(env, user.id, body.operationId, operation.candidate_sha));
+  if (operation.status !== 'uploading') throw new HttpError(409, 'This revert operation cannot be resumed. Start a new revert.');
+  const token = (await createInstallationToken(env)).token;
+  const plan = await revertPlan(token, body.baseSha, body.sourceSha, body.path);
+  if (!plan.canRevert) throw new HttpError(409, plan.reason);
+
+  const imageRefs = [];
+  if (plan.imageChanged) {
+    const sourceFile = await readCardFile(token, body.path, body.sourceSha);
+    const bytes = decodeGitFile(sourceFile);
+    inspectPng(bytes);
+    const sha256 = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), byte => byte.toString(16).padStart(2, '0')).join('');
+    let upload = await env.DB.prepare('SELECT sha256, blob_sha FROM card_editor_uploads WHERE actor = ? AND operation_id = ? AND path = ?')
+      .bind(user.id, body.operationId, body.path).first();
+    if (upload?.sha256 !== sha256) {
+      const blobSha = await createCardBlob(token, bytes);
+      await env.DB.prepare(`INSERT INTO card_editor_uploads(actor, operation_id, path, sha256, blob_sha)
+        VALUES (?, ?, ?, ?, ?) ON CONFLICT(actor, operation_id, path) DO UPDATE SET
+        sha256 = excluded.sha256, blob_sha = excluded.blob_sha, created_at = unixepoch()`)
+        .bind(user.id, body.operationId, body.path, sha256, blobSha).run();
+      upload = { sha256, blob_sha: blobSha };
+    }
+    imageRefs.push({ path: body.path, sha256 });
+  }
+  const message = typeof body.message === 'string' ? body.message : `Restore ${plan.restoreCard?.name ?? 'card'} from ${body.sourceSha.slice(0, 7)}`;
+  const payload = { operationId: body.operationId, baseSha: body.baseSha, message, changes: plan.changes, images: imageRefs };
+  const headers = new Headers(request.headers);
+  headers.set('Content-Type', 'application/json');
+  return saveChanges(new Request(request.url, { method: 'POST', headers, body: JSON.stringify(payload) }), env, { revertIntent: intent });
+}
+
 export async function cardEditorRoute(request, env, url) {
   try {
     if (url.pathname === '/api/admin/cards') return await getEditor(request, env);
     if (url.pathname === '/api/admin/cards/image') return await uploadImage(request, env);
     if (url.pathname === '/api/admin/cards/commit') return await saveChanges(request, env);
+    if (url.pathname === '/api/admin/cards/revert-preview') return await revertPreview(request, env, url);
+    if (url.pathname === '/api/admin/cards/revert') return await revertCard(request, env);
     return null;
   } catch (error) {
     if (error instanceof HttpError && error.currentSha) {

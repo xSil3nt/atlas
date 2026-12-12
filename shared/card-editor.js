@@ -105,10 +105,10 @@ function makeField(form, label, key, value = '') {
 export function mountCardEditor({
   root = document.getElementById('admin-card-editor'),
   request = accountRequest,
-  uploadImage = ({ operationId: id, path, bytes, sha256: hash }) => request('/api/admin/cards/image', {
+  uploadImage = ({ operationId: id, path, bytes, sha256: hash, baseSha }) => request('/api/admin/cards/image', {
     method: 'POST', body: new Blob([bytes], { type: 'image/png' }), headers: {
       'Content-Type': 'image/png', 'X-Atlas-Operation': id, 'X-Atlas-Path': path, 'X-Atlas-SHA256': hash,
-      'X-Atlas-Base-Sha': headSha,
+      'X-Atlas-Base-Sha': baseSha,
     },
   }),
   canEdit = () => atlasAccount()?.role === 'Admin' || atlasAccount()?.role === 'admin',
@@ -123,6 +123,10 @@ export function mountCardEditor({
   let pickedImage = null;
   let previewUrl = '';
   let dirty = false;
+  let bulkMode = false;
+  let bulkFiles = [];
+  let bulkPlan = [];
+  const bulkSelected = new Set();
 
   root.replaceChildren();
   root.classList.add('atlas-panel', 'card-editor');
@@ -142,8 +146,9 @@ export function mountCardEditor({
     const option = document.createElement('option'); option.value = value; option.textContent = label; deckFilter.append(option);
   }
   const refresh = element('button', 'card-editor-refresh', 'Refresh catalogue'); refresh.type = 'button';
+  const bulkToggle = element('button', 'card-editor-bulk-toggle', 'Bulk replace art'); bulkToggle.type = 'button';
   const add = element('button', 'card-editor-add', 'Add card'); add.type = 'button';
-  toolbar.append(search, deckFilter, refresh, add);
+  toolbar.append(search, deckFilter, refresh, bulkToggle, add);
   header.append(heading, status, toolbar);
 
   const layout = element('div', 'card-editor-layout');
@@ -152,7 +157,21 @@ export function mountCardEditor({
   const count = element('p', 'card-editor-count');
   const list = element('div', 'card-editor-list');
   list.setAttribute('role', 'list');
-  results.append(count, list);
+  const bulkPanel = element('section', 'card-editor-bulk');
+  bulkPanel.hidden = true;
+  bulkPanel.setAttribute('aria-label', 'Bulk artwork replacement');
+  bulkPanel.append(element('h2', 'card-editor-section-title', 'Replace selected artwork'));
+  bulkPanel.append(element('p', 'card-editor-bulk-hint', 'Select cards, then choose PNGs with matching filenames. Folder paths are used when available.'));
+  const bulkFilesInput = document.createElement('input');
+  bulkFilesInput.type = 'file'; bulkFilesInput.accept = 'image/png,.png'; bulkFilesInput.multiple = true;
+  bulkFilesInput.setAttribute('aria-label', 'Choose multiple replacement PNG files');
+  const bulkPlanList = element('ul', 'card-editor-bulk-plan');
+  const bulkStatus = element('p', 'card-editor-bulk-status'); bulkStatus.setAttribute('role', 'status');
+  const bulkCommit = element('button', 'card-editor-bulk-commit', 'Review and replace'); bulkCommit.type = 'button'; bulkCommit.disabled = true;
+  const bulkCancel = element('button', 'card-editor-bulk-cancel', 'Cancel'); bulkCancel.type = 'button';
+  const bulkActions = element('div', 'card-editor-actions atlas-actions'); bulkActions.append(bulkCommit, bulkCancel);
+  bulkPanel.append(bulkFilesInput, bulkPlanList, bulkStatus, bulkActions);
+  results.append(count, list, bulkPanel);
 
   const editor = element('section', 'card-editor-workspace');
   editor.setAttribute('aria-label', 'Selected card');
@@ -176,6 +195,18 @@ export function mountCardEditor({
     for (const card of matching) {
       const row = element('div', 'card-editor-row');
       row.setAttribute('role', 'listitem');
+      if (bulkMode) {
+        const checkLabel = element('label', 'card-editor-bulk-select');
+        const check = document.createElement('input'); check.type = 'checkbox'; check.checked = bulkSelected.has(card.path);
+        check.setAttribute('aria-label', `Select ${card.path} for bulk artwork replacement`);
+        check.addEventListener('change', () => {
+          if (check.checked) bulkSelected.add(card.path); else bulkSelected.delete(card.path);
+          resetBulkPlan();
+        if (bulkFiles.length) previewBulkReplacement();
+        });
+        checkLabel.append(check, document.createTextNode('Select'));
+        row.append(checkLabel);
+      }
       const select = element('button', 'card-editor-select'); select.type = 'button';
       select.setAttribute('aria-pressed', String(card.path === selectedPath));
       const image = element('img', 'card-editor-thumb'); image.alt = ''; image.loading = 'lazy'; image.src = cardImageUrl(card.path);
@@ -187,7 +218,128 @@ export function mountCardEditor({
       list.append(row);
     }
     if (!matching.length) list.append(element('p', 'card-editor-no-results', query ? 'No matching cards.' : 'No cards in this deck.'));
+    bulkToggle.textContent = bulkMode ? `Bulk replace art (${bulkSelected.size})` : 'Bulk replace art';
   }
+
+  function resetBulkPlan(message = '') {
+    bulkPlan = [];
+    bulkPlanList.replaceChildren();
+    bulkCommit.disabled = true;
+    setStatus(bulkStatus, message || `${bulkSelected.size} card${bulkSelected.size === 1 ? '' : 's'} selected.`);
+  }
+
+  function updateBulkReadiness() {
+    const assigned = bulkPlan.map(item => item.card?.path).filter(Boolean);
+    const exactlyMapped = assigned.length === bulkSelected.size
+      && new Set(assigned).size === bulkSelected.size
+      && [...bulkSelected].every(path => assigned.includes(path));
+    bulkCommit.disabled = !exactlyMapped || bulkPlan.length !== bulkFiles.length;
+    if (exactlyMapped) setStatus(bulkStatus, `${bulkPlan.length} artwork replacements ready for one commit.`);
+    else setStatus(bulkStatus, 'Choose one selected path for each file, with no path repeated.');
+  }
+
+  async function previewBulkReplacement() {
+    resetBulkPlan();
+    const selectedCards = cards().filter(card => bulkSelected.has(card.path));
+    if (!selectedCards.length) return setStatus(bulkStatus, 'Select at least one card.');
+    if (selectedCards.length > 20) return setStatus(bulkStatus, 'Replace up to 20 images in one commit.', 'error');
+    if (bulkFiles.length !== selectedCards.length) return setStatus(bulkStatus, `Choose ${selectedCards.length} PNG file${selectedCards.length === 1 ? '' : 's'} for the selected cards.`, 'error');
+
+    const planned = [];
+    for (const file of bulkFiles) {
+      const relative = (file.webkitRelativePath || '').replaceAll('\\', '/');
+      const pathMatches = relative ? selectedCards.filter(card => relative === card.path || relative.endsWith(`/${card.path}`)) : [];
+      const matches = pathMatches.length ? pathMatches : selectedCards.filter(card => card.path.split('/').at(-1) === file.name);
+      if (!matches.length) return setStatus(bulkStatus, `No selected card matches “${file.name}”.`, 'error');
+      if (file.size > MAX_ART_BYTES) return setStatus(bulkStatus, `${file.name} exceeds the 1 MiB image limit.`, 'error');
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const dimensions = inspectPng(bytes);
+        planned.push({ card: matches.length === 1 ? matches[0] : null, matches, file, bytes, dimensions });
+      } catch (error) {
+        return setStatus(bulkStatus, `${file.name}: ${error.message || 'invalid PNG'}`, 'error');
+      }
+    }
+    bulkPlan = planned;
+    bulkPlanList.replaceChildren();
+    for (const item of bulkPlan) {
+      const row = element('li', 'card-editor-bulk-plan-row');
+      row.append(element('span', '', `${item.file.name} · ${item.dimensions.width} × ${item.dimensions.height}`));
+      const target = document.createElement('select'); target.setAttribute('aria-label', `Target path for ${item.file.name}`);
+      const choose = document.createElement('option'); choose.value = ''; choose.textContent = 'Choose target path'; target.append(choose);
+      for (const card of item.matches) {
+        const option = document.createElement('option'); option.value = card.path; option.textContent = card.path; target.append(option);
+      }
+      target.value = item.card?.path ?? '';
+      target.addEventListener('change', () => {
+        item.card = item.matches.find(card => card.path === target.value) ?? null;
+        updateBulkReadiness();
+      });
+      row.append(target);
+      bulkPlanList.append(row);
+    }
+    updateBulkReadiness();
+  }
+
+  async function commitBulkReplacement() {
+    if (!bulkPlan.length || bulkPlan.length > 20) return;
+    if (dirty) {
+      if (!window.confirm('Discard the current card draft before replacing artwork?')) return;
+      dirty = false; selectedPath = ''; clearEditor(); renderList();
+    }
+    const summary = bulkPlan.map(item => `${item.card.name} — ${item.card.path}`).join('\n');
+    if (!window.confirm(`Replace artwork for ${bulkPlan.length} selected card${bulkPlan.length === 1 ? '' : 's'} in one commit?\n\n${summary}`)) return;
+    const op = operationId();
+    bulkCommit.disabled = true;
+    setStatus(bulkStatus, 'Uploading replacement artwork…');
+    try {
+      const images = [];
+      for (const item of bulkPlan) {
+        const hash = await sha256(item.bytes);
+        await uploadImage({ operationId: op, path: item.card.path, bytes: item.bytes, sha256: hash, baseSha: headSha, file: item.file });
+        images.push({ path: item.card.path, sha256: hash });
+      }
+      const result = await request('/api/admin/cards/commit', {
+        method: 'POST',
+        body: {
+          operationId: op,
+          baseSha: headSha,
+          message: `Replace artwork for ${bulkPlan.length} cards`,
+          changes: [{ path: 'metadata.json', content: JSON.stringify(metadata, null, 2) }],
+          images,
+        },
+      });
+      setStatus(bulkStatus, result.status === 'saved-pending-sync' ? 'Saved to GitHub, refresh pending.' : 'Artwork saved in one commit.');
+      dirty = false;
+      bulkSelected.clear(); bulkFiles = []; bulkPlan = []; bulkFilesInput.value = '';
+      bulkMode = false; bulkPanel.hidden = true;
+      renderList();
+      await loadCatalogue({ preserveDraft: false });
+    } catch (error) {
+      setStatus(bulkStatus, `${error.message || 'Bulk replacement failed.'} The selected files and path mapping are still here.`, 'error');
+      bulkCommit.disabled = false;
+    }
+  }
+
+  bulkToggle.addEventListener('click', () => {
+    if (!bulkMode && dirty) {
+      if (!window.confirm('Discard the current card draft to open bulk artwork replacement?')) return;
+      dirty = false; selectedPath = ''; clearEditor();
+    }
+    bulkMode = !bulkMode;
+    bulkPanel.hidden = !bulkMode;
+    if (!bulkMode) { bulkSelected.clear(); bulkFiles = []; bulkFilesInput.value = ''; resetBulkPlan(); }
+    renderList();
+  });
+  bulkFilesInput.addEventListener('change', async () => {
+    bulkFiles = [...(bulkFilesInput.files ?? [])];
+    await previewBulkReplacement();
+  });
+  bulkCommit.addEventListener('click', commitBulkReplacement);
+  bulkCancel.addEventListener('click', () => {
+    bulkMode = false; bulkPanel.hidden = true; bulkSelected.clear(); bulkFiles = []; bulkFilesInput.value = '';
+    resetBulkPlan(); renderList();
+  });
 
   function clearEditor() {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -297,9 +449,9 @@ export function mountCardEditor({
     });
 
     form.addEventListener('input', event => {
-      if (event.target !== artPicker) dirty = true;
+      if (event.target !== artPicker && !event.target.closest('.card-editor-restore')) dirty = true;
     });
-    form.addEventListener('change', event => { if (event.target !== artPicker) dirty = true; });
+    form.addEventListener('change', event => { if (event.target !== artPicker && !event.target.closest('.card-editor-restore')) dirty = true; });
 
     const save = element('button', 'card-editor-save', 'Review and save'); save.type = 'submit';
     actions.append(save);
@@ -331,6 +483,82 @@ export function mountCardEditor({
     });
     actions.append(cancel);
     form.append(liveNotice, actions);
+
+    const restorePanel = element('section', 'card-editor-restore');
+    restorePanel.append(element('h2', 'card-editor-section-title', 'Restore from revision'));
+    const sourceSha = textInput('', 'sourceSha');
+    sourceSha.autocomplete = 'off'; sourceSha.spellcheck = false; sourceSha.placeholder = '40 character commit SHA';
+    sourceSha.maxLength = 40; sourceSha.setAttribute('aria-label', 'Source commit SHA');
+    const sourceLabel = control('Source revision', sourceSha);
+    const previewRestoreButton = element('button', 'card-editor-restore-preview', 'Preview restore'); previewRestoreButton.type = 'button';
+    const previewRestoreStatus = element('p', 'card-editor-restore-status'); previewRestoreStatus.setAttribute('role', 'status');
+    const applyRestoreButton = element('button', 'card-editor-restore-apply', 'Restore this card'); applyRestoreButton.type = 'button'; applyRestoreButton.disabled = true;
+    restorePanel.append(sourceLabel, previewRestoreButton, previewRestoreStatus, applyRestoreButton);
+    form.append(restorePanel);
+    let restorePreview = null;
+    sourceSha.addEventListener('input', () => {
+      restorePreview = null;
+      applyRestoreButton.disabled = true;
+      setStatus(previewRestoreStatus, 'Preview again after changing the source revision.');
+    });
+    previewRestoreButton.addEventListener('click', async () => {
+      const source = sourceSha.value.trim().toLowerCase();
+      if (!/^[a-f0-9]{40}$/.test(source)) {
+        setStatus(previewRestoreStatus, 'Enter a full 40 character commit SHA.', 'error'); return;
+      }
+      applyRestoreButton.disabled = true;
+      restorePreview = null;
+      setStatus(previewRestoreStatus, 'Loading restore preview…');
+      try {
+        const query = new URLSearchParams({ baseSha: headSha, sourceSha: source, path: original.path });
+        restorePreview = await request(`/api/admin/cards/revert-preview?${query}`);
+        const fields = restorePreview.changed?.fields ?? [];
+        const items = [
+          `Current: ${restorePreview.currentCard?.name ?? 'card absent'}`,
+          `At source: ${restorePreview.restoreCard?.name ?? 'card absent'}`,
+          fields.length ? `Fields: ${fields.join(', ')}` : 'No metadata field changes',
+          restorePreview.changed?.artwork ? 'Artwork differs' : 'Artwork matches',
+          restorePreview.canRevert ? '' : (restorePreview.reason || 'This revision cannot be restored.'),
+        ].filter(Boolean);
+        setStatus(previewRestoreStatus, items.join('\n'), restorePreview.canRevert ? '' : 'warning');
+        previewRestoreStatus.style.whiteSpace = 'pre-line';
+        applyRestoreButton.disabled = !restorePreview.canRevert;
+      } catch (error) {
+        setStatus(previewRestoreStatus, error.message || 'Could not preview this revision.', 'error');
+      }
+    });
+    applyRestoreButton.addEventListener('click', async () => {
+      if (!restorePreview?.canRevert || restorePreview.baseSha !== headSha || restorePreview.path !== original.path) {
+        setStatus(previewRestoreStatus, 'Refresh the preview before restoring.', 'error'); return;
+      }
+      if (dirty && !window.confirm('Discard the current card draft before restoring?')) return;
+      const restoreName = restorePreview.restoreCard?.name;
+      const changedFields = restorePreview.changed?.fields ?? [];
+      const difference = [
+        changedFields.length ? `Fields: ${changedFields.join(', ')}` : 'No metadata field changes',
+        restorePreview.changed?.artwork ? 'Artwork changes' : 'Artwork matches',
+      ].join('\n');
+      const summary = restorePreview.restoreCard
+        ? `Restore ${restoreName} and its artwork at ${original.path} from ${restorePreview.sourceSha}?\n${difference}`
+        : `Remove ${original.name} and its artwork because it did not exist at ${restorePreview.sourceSha}?\n${difference}`;
+      if (!window.confirm(`${summary}\n\nThis creates a new commit on the current branch.`)) return;
+      applyRestoreButton.disabled = true;
+      setStatus(previewRestoreStatus, 'Creating restore commit…');
+      try {
+        const result = await request('/api/admin/cards/revert', {
+          method: 'POST',
+          body: { operationId: operationId(), baseSha: headSha, sourceSha: restorePreview.sourceSha, path: original.path },
+        });
+        dirty = false;
+        selectedPath = restorePreview.restoreCard ? original.path : '';
+        await loadCatalogue({ preserveDraft: false });
+        setStatus(status, result.status === 'saved-pending-sync' ? 'Restore saved to GitHub; refresh pending.' : 'Card restored from the selected revision.');
+      } catch (error) {
+        setStatus(previewRestoreStatus, `${error.message || 'Restore failed.'} Review the card and try again.`, 'error');
+        applyRestoreButton.disabled = false;
+      }
+    });
+
     form.addEventListener('submit', event => {
       event.preventDefault(); saveCard(form, original);
     });
@@ -354,13 +582,14 @@ export function mountCardEditor({
   async function saveCard(form, original) {
     const formStatus = form.querySelector('.card-editor-form-status');
     const card = readCardForm(form, original);
+    const move = original && original.path !== card.path ? { from: original.path, to: card.path } : null;
     const nextMetadata = candidateMetadata(card, original);
     const existingPaths = cards().map(item => item.path).filter(path => path !== original?.path);
     const pathErrors = validateCardPath(card.path, existingPaths);
     const catalogErrors = validateCardCatalog(nextMetadata);
     const changes = { 'metadata.json': JSON.stringify(nextMetadata, null, 2) };
-    if (original && original.path !== card.path) changes[original.path] = null;
-    if (original && original.path !== card.path && !pickedImage) {
+    if (move) changes[move.from] = null;
+    if (move && !pickedImage) {
       setStatus(formStatus, 'Choose replacement art when changing the repository path.', 'error'); return;
     }
     if (!original && !pickedImage) {
@@ -375,6 +604,7 @@ export function mountCardEditor({
     const summary = [
       `${draftKind === 'add' ? 'Add' : 'Update'} ${card.name || 'unnamed card'}`,
       changed.length ? `Fields: ${changed.join(', ')}` : 'Metadata unchanged',
+      move ? `Move artwork from ${move.from} to ${move.to}` : '',
       pickedImage ? `Replace artwork at ${card.path}` : '',
       duplicateName ? 'Another card has this name; existing name links may be ambiguous.' : '',
     ].filter(Boolean).join('\n');
@@ -383,7 +613,7 @@ export function mountCardEditor({
     const op = operationId();
     const fileChanges = [{ path: 'metadata.json', content: JSON.stringify(nextMetadata, null, 2) }];
     const imageRefs = [];
-    if (original && original.path !== card.path) fileChanges.push({ path: original.path, content: null });
+    if (move) fileChanges.push({ path: move.from, content: null });
     if (pickedImage) {
       try {
         const hash = await sha256(pickedImage.bytes);
@@ -398,7 +628,7 @@ export function mountCardEditor({
     setStatus(formStatus, 'Saving catalogue commit…');
     try {
       const result = await request('/api/admin/cards/commit', {
-        method: 'POST', body: { operationId: op, baseSha: headSha, message: subject.slice(0, 120), changes: fileChanges, images: imageRefs },
+        method: 'POST', body: { operationId: op, baseSha: headSha, message: subject.slice(0, 120), changes: fileChanges, images: imageRefs, move },
       });
       if (result.status === 'saved-pending-sync') setStatus(formStatus, 'Saved to GitHub, refresh pending.', 'warning');
       else setStatus(formStatus, 'Saved. Refreshing catalogue…');
@@ -479,6 +709,7 @@ export function mountCardEditor({
   if (!canEdit()) {
     add.disabled = true;
     refresh.disabled = true;
+    bulkToggle.disabled = true;
     setStatus(status, 'Admin access is required to edit cards.', 'error');
     return { refresh: loadCatalogue, destroy: () => root.replaceChildren() };
   }
