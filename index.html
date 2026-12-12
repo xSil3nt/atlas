@@ -31,6 +31,7 @@
     <div id="grid-wrap">
       <div id="grid-meta">
         <span id="results-count"></span>
+        <span id="catalog-status" role="status" hidden>Showing saved card data</span>
         <button id="copy-opened-pool" type="button" hidden>Copy opened pool</button>
       </div>
       <div id="grid"></div>
@@ -144,6 +145,15 @@
 </dialog>
 <div id="toast-container" aria-live="polite" aria-atomic="true"></div>
 
+<dialog id="atlas-export" aria-labelledby="atlas-export-title">
+  <form method="dialog">
+    <h2 id="atlas-export-title">Export TTSim sheet</h2>
+    <p>Link sharing uploads the sheet to Freeimage.host, where anyone with the link can view it.</p>
+    <button value="cancel" autofocus>Cancel</button>
+    <button value="download">Download</button>
+    <button value="upload">Upload and copy link</button>
+  </form>
+</dialog>
 <script type="module" src="/app.js"></script>
 </body>
 </html>

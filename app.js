@@ -304,15 +304,21 @@ async function loadCards() {
   const grid = document.getElementById("grid");
   grid.innerHTML = '<div class="placeholder"><span class="spinner"></span> Loading cards…</div>';
 
-  try {
-    const res = await fetch("/api/cards");
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    allCards = await res.json();
-  } catch (e) {
-    grid.innerHTML = `<div class="placeholder error">
-      <strong>Couldn't load cards</strong>
-      <small>${e.message}</small>
-    </div>`;
+  for (const path of ['/api/cards', '/catalog-fallback.json']) {
+    try {
+      const response = await fetch(path, { signal: AbortSignal.timeout(8000) });
+      if (!response.ok) continue;
+      const data = await response.json();
+      if (!data.decks || !Array.isArray(data.resources)) continue;
+      allCards = data;
+      document.getElementById('catalog-status').hidden = !data.stale;
+      break;
+    } catch {
+      // Try the copy bundled with the Worker.
+    }
+  }
+  if (!allCards) {
+    grid.innerHTML = '<div class="placeholder error"><strong>Couldn’t load cards</strong></div>';
     return;
   }
 
@@ -1164,15 +1170,26 @@ async function copyOpenedPool() {
 }
 
 async function uploadAtlasAndCopyLink(imageUrls, backUrl, btnId) {
+  const dialog = document.getElementById('atlas-export');
+  if (dialog.open) return;
+  dialog.returnValue = 'cancel';
+  const choice = new Promise(resolve => dialog.addEventListener('close', () => resolve(dialog.returnValue), { once: true }));
+  dialog.showModal();
+  const action = await choice;
+  if (action === 'cancel') return;
   const btn = document.getElementById(btnId);
   const origText = btn.textContent;
   btn.disabled = true;
-  btn.textContent = "Uploading…";
+  btn.textContent = action === 'upload' ? "Uploading…" : "Preparing…";
   clearAtlasLink();
 
   let blob;
   try {
     blob = await buildAtlasBlob(imageUrls, backUrl);
+    if (action === 'download') {
+      downloadAtlas(blob, btnId);
+      return;
+    }
     const res = await fetch("/api/atlas-upload", {
       method: "POST",
       headers: { "Content-Type": "application/octet-stream" },
@@ -1192,15 +1209,7 @@ async function uploadAtlasAndCopyLink(imageUrls, backUrl, btnId) {
     console.error(e);
     if (blob) {
       const download = document.getElementById("atlas-download");
-      download.onclick = () => {
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = url;
-        const name = btnId === "export-resource-btn" ? "resource-atlas" : "atlas";
-        link.download = `${name}.${blob.type === "image/jpeg" ? "jpg" : "png"}`;
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-      };
+      download.onclick = () => downloadAtlas(blob, btnId);
       download.hidden = false;
     }
     btn.textContent = "Upload failed";
@@ -1208,6 +1217,16 @@ async function uploadAtlasAndCopyLink(imageUrls, backUrl, btnId) {
   } finally {
     setTimeout(() => { btn.textContent = origText; btn.disabled = false; }, 2000);
   }
+}
+
+function downloadAtlas(blob, btnId) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  const name = btnId === 'export-resource-btn' ? 'resource-atlas' : 'atlas';
+  link.download = `${name}.${blob.type === 'image/jpeg' ? 'jpg' : 'png'}`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 async function exportAtlas() {
