@@ -89,3 +89,22 @@ test('event builder allocates and reveals Limited packs through the event endpoi
     else globalThis.sessionStorage = priorStorage;
   }
 });
+
+test('a registered sheet uses the locked submission even when the working list differs', async () => {
+  const root = fakeRoot();
+  const deck = { main: { 'Blood/a.png': 3 }, resource: {} };
+  const exports = [];
+  const builder = mountEventBuilder({
+    root, eventId: 'locked-event', catalog: { decks: {}, resources: [] },
+    initialDeck: { main: { 'Blood/draft.png': 3 }, resource: {} },
+    onExport: (section, value) => exports.push({ section, deck: value }),
+    fetcher: async path => Response.json(path === '/api/me' ? { user: { role: 'user' }, csrf: 'fixture' } : {
+      event: { mode: 'normal', status: 'locked' },
+      submission: { revision: 1, deck },
+    }),
+  });
+  await builder.ready;
+  assert.match(root.innerHTML, /Download registered main sheet/);
+  await root.dispatch('click', 'export', { section: 'main' });
+  assert.deepEqual(exports, [{ section: 'main', deck }]);
+});

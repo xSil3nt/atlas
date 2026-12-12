@@ -46,7 +46,7 @@ function requestJson(fetcher, url, options) {
 }
 
 /** Mount a tournament-only deck editor. It never reads or writes casual inventory. */
-export function mountEventBuilder({ root, eventId, catalog, fetcher = fetch, initialDeck, matchingDecks = [], onModeChange, onDeckChange, onPackOpened, onClose } = {}) {
+export function mountEventBuilder({ root, eventId, catalog, fetcher = fetch, initialDeck, matchingDecks = [], onModeChange, onDeckChange, onPackOpened, onExport, onClose } = {}) {
   if (!root || !eventId) throw new TypeError('A root element and event ID are required.');
   const id = encodeURIComponent(eventId);
   const cacheKey = `atlas-event-working-v1:${eventId}`;
@@ -123,6 +123,7 @@ export function mountEventBuilder({ root, eventId, catalog, fetcher = fetch, ini
     const submittedRevision = submission?.revision ?? 'None';
     const deadline = event.deadlines?.build ?? event.deadlines?.building ?? event.deadlines?.submission ?? event.buildDeadline ?? null;
     const readOnly = !phaseAllowsEditing(event);
+    const exportAvailable = onExport && submission?.deck && ['locked', 'rounds', 'completed'].includes(event.status);
     const options = matchingDecks.filter(deck => deck?.mode === event.mode).map((deck, index) =>
       `<option value="${index}">${esc(deck.name || 'Saved deck')}</option>`).join('');
     const mode = MODE_DETAILS.find(item => item.id === event.mode);
@@ -133,6 +134,7 @@ export function mountEventBuilder({ root, eventId, catalog, fetcher = fetch, ini
       <p>Build deadline: <time>${esc(localDeadline(deadline))}</time></p>
       <p>Last submitted revision: <strong>${esc(submittedRevision)}</strong>${submission?.submittedAt ? ` · submitted ${esc(localTime(submission.submittedAt))}` : ''}</p>
       ${verifyUrl ? `<div class="event-builder-receipt"><label>Verification link <input type="url" readonly data-verify-url value="${esc(verifyUrl)}"></label><a href="${esc(verifyUrl)}">View receipt</a><button type="button" data-action="copy-verify">Copy link</button></div>` : ''}
+      ${exportAvailable ? `<div class="atlas-actions"><button type="button" data-action="export" data-section="main">Download registered main sheet</button><button type="button" data-action="export" data-section="resource">Download registered resource sheet</button></div>` : ''}
       ${submission && JSON.stringify(working) !== JSON.stringify(submission.deck || emptyDeck()) ? '<p>Working changes are not submitted.</p>' : ''}
       ${readOnly ? `<p role="status">Deck editing is unavailable while this event is ${esc(event.status)}.</p>` : ''}
       ${event.mode !== 'pack' && options ? `<label>Copy a matching saved deck <select data-action="copy-deck"><option value="">Choose a deck</option>${options}</select></label>` : ''}
@@ -243,6 +245,15 @@ export function mountEventBuilder({ root, eventId, catalog, fetcher = fetch, ini
     const action = button.dataset.action;
     if (action === 'close') { onClose?.(); return; }
     if (action === 'submit') { await submit(); return; }
+    if (action === 'export') {
+      const submission = detail?.submission || detail?.event?.submission;
+      if (!submission?.deck || !['locked', 'rounds', 'completed'].includes(detail.event?.status)) return;
+      button.disabled = true;
+      try { await onExport?.(button.dataset.section, submission.deck); }
+      catch (error) { announce(error.message, 'error'); }
+      finally { button.disabled = false; }
+      return;
+    }
     if (action === 'open-pack') { await openPack(); return; }
     if (action === 'copy-verify') {
       const input = root.querySelector('[data-verify-url]');

@@ -1271,11 +1271,11 @@ async function uploadAtlasAndCopyLink(imageUrls, backUrl, btnId) {
   }
 }
 
-function downloadAtlas(blob, btnId) {
+function downloadAtlas(blob, btnId, sheetName) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  const name = btnId === 'export-resource-btn' ? 'resource-atlas' : 'atlas';
+  const name = sheetName ?? (btnId === 'export-resource-btn' ? 'resource-atlas' : 'atlas');
   link.download = `${name}.${blob.type === 'image/jpeg' ? 'jpg' : 'png'}`;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -1604,7 +1604,7 @@ function copyDeckLink() {
   if (resEncoded) url.searchParams.set("res", resEncoded);
 
   copyText(url.toString());
-  showToast("Deck link copied to clipboard", "success");
+  showToast("Deck link copied. This link can’t be revoked.", "success");
 
   const btn = document.getElementById("share-btn");
   const orig = btn.textContent;
@@ -1643,6 +1643,16 @@ async function showEventPack(cards, { index, openNextPack }, packCount) {
   dialog.addEventListener('close', () => { controller.dispose(); dialog.remove(); }, { once: true });
 }
 
+async function downloadRegisteredSheet(catalog, section, deck) {
+  const resource = section === 'resource';
+  const cards = resource ? catalog.resources : Object.values(catalog.decks).flat();
+  const urls = new Map(cards.map(card => [identity(card), card.url]));
+  const images = Object.entries(deck[section] ?? {}).flatMap(([path, count]) => Array(count).fill(urls.get(path)));
+  if (!images.length || images.some(url => !url)) throw Error('This registered sheet is missing artwork.');
+  const blob = await buildAtlasBlob(images, catalog.backs?.[resource ? 'resource' : 'main']);
+  downloadAtlas(blob, null, resource ? 'registered-resource-sheet' : 'registered-main-sheet');
+}
+
 async function mountAtlasPage(catalog) {
   const path = location.pathname;
   const type = /^\/(events|admin|share|verify)(?:\/|$)/.exec(path)?.[1];
@@ -1675,6 +1685,7 @@ async function mountAtlasPage(catalog) {
           const working = getWorkingDeck(eventMode);
           matchingDecks.unshift({ name: 'Current casual deck', mode: eventMode, contents: working });
           mountEventBuilder({ root: builder, eventId, catalog: version, fetcher: atlasFetch, matchingDecks,
+            onExport: (section, deck) => downloadRegisteredSheet(version, section, deck),
             onPackOpened(pack, actions) {
               const maximum = event.settings?.pack_count ?? event.settings?.packCount ?? MAX_LIMITED_PACKS;
               showEventPack(pack, actions, maximum).catch(() => showWarning('The pack was saved. View its cards in the event list.'));
