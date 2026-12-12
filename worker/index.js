@@ -18,6 +18,12 @@ export default {
     try {
       if (path === '/api' || path.startsWith('/api/')) {
         if (env.APP_ORIGIN && url.origin !== env.APP_ORIGIN) throw new HttpError(404, 'Not found.');
+        if (env.ATLAS_REHEARSAL === '1') {
+          if (!/^https:\/\/atlas-v2-sandbox\.[a-z0-9-]+\.workers\.dev$|^http:\/\/127\.0\.0\.1:\d+$/.test(env.APP_ORIGIN)) {
+            throw new HttpError(503, 'Atlas rehearsal origin is misconfigured.');
+          }
+          if (path.startsWith('/api/admin/cards')) throw new HttpError(503, 'Live card editing is disabled in this rehearsal.');
+        }
         if (env.ATLAS_PAUSE_WRITES === '1' && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method) && path !== '/api/logout') {
           throw new HttpError(503, 'Atlas is temporarily accepting reads only.', { 'Retry-After': '120' });
         }

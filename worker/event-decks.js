@@ -2,7 +2,7 @@ import { makePack } from '../packs/src/pack.js';
 import { validateTournamentDeck } from '../shared/deck-rules.js';
 import { bodyJson, digest, requireUser } from './auth.js';
 import { HttpError, json } from './http.js';
-import { pinnedCardUrl } from '../shared/cards-source.js';
+import { eventArtworkUrl } from './catalog.js';
 
 const eventPath = /^\/api\/events\/([a-f0-9]{64})\/(packs(?:\/(\d+)\/open)?|submission)$/;
 const encoder = new TextEncoder();
@@ -57,7 +57,7 @@ async function allocationFor(env, event, userId) {
     throw new HttpError(409, 'Pack allocation is not available.');
   }
   const count = packCount(event.settings);
-  const cards = catalogCards(event.catalog, event.catalog_sha);
+  const cards = catalogCards(env, event.catalog, event.catalog_sha);
   const entropy = crypto.getRandomValues(new Uint32Array(count * 20));
   let offset = 0;
   const random = () => entropy[offset++] / 0x100000000;
@@ -77,14 +77,14 @@ async function allocationFor(env, event, userId) {
   return allocation;
 }
 
-function catalogCards(catalog, sha) {
+function catalogCards(env, catalog, sha) {
   const decks = Object.values(catalog?.decks || {}).flat().map(card => ({ ...card, resource: false }));
   const resources = (Array.isArray(catalog?.resources) ? catalog.resources : []).map(card => ({
     ...card, resource: true, corpse: card.resourceType === 'peculiar',
   }));
   return [...decks, ...resources].map(card => ({
-    ...card, key: card.path, url: pinnedCardUrl(sha, card.path),
-    back: pinnedCardUrl(sha, card.resource ? 'resback.png' : 'mainback.png'),
+    ...card, key: card.path, url: eventArtworkUrl(env, sha, card.path),
+    back: eventArtworkUrl(env, sha, card.resource ? 'resback.png' : 'mainback.png'),
   }));
 }
 

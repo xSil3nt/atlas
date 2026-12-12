@@ -9,17 +9,17 @@ This runbook records the current Atlas v2 setup and the steps still required bef
 - `wrangler.jsonc` binds `DB` to the local-only placeholder database ID and name `atlas-local`. Migrations `0001` through `0008` applied locally.
 - The local Wrangler and D1 rehearsal completed one fixture event in each mode. It exercised concurrent joins, check-ins, Limited opens, deck registration, a bye, player reports, event completion, receipt reveal, and results export. OAuth and GitHub were mocked. Live TTSim import, deployed rehearsal, and production acceptance remain open.
 - Vercel showed the active production deployment at commit `d6ccaab`. Cloudflare showed the Atlas record as a DNS-only CNAME. The exact rollback values were saved outside the repository. The live cards API returned HTTP 200. Keep the current Vercel site serving `atlas.shazin.dev` until approved cutover.
-- `wrangler.jsonc` sets `workers_dev` and `preview_urls` to `false`, and the declared application origin is `https://atlas.shazin.dev`. Do not enable an alternate public origin for a rehearsal.
+- `wrangler.jsonc` sets `workers_dev` and `preview_urls` to `false`, and the declared application origin is `https://atlas.shazin.dev`. Use the separate sandbox Worker for rehearsals.
 
 ## Resource separation
 
 | Environment | D1 target | Worker / origin | Allowed use |
 | --- | --- | --- | --- |
 | Local | `atlas-local`, local Wrangler state only | Local Vite / `wrangler dev` at loopback | Automated tests, migrations, development fixtures. Use only fake OAuth/Git credentials and fixture repositories. |
-| Sandbox | Cloudflare `atlas-sandbox` (empty during inspection) | Isolated test Worker with no production route. Use separate test OAuth callback and GitHub App/repository. | Manual integration and restoration rehearsal. Use sandbox credentials and fixture data. |
+| Sandbox | Cloudflare `atlas-sandbox` (empty during inspection) | `atlas-v2-sandbox` on the account's dedicated publicly reachable Workers URL. Share it with rehearsal participants and use separate Discord OAuth credentials. | Manual integration and restoration rehearsal with bundled card and fixture data. Git-backed admin editing uses local mocks until a separate repository and GitHub App are available. |
 | Production | Cloudflare `atlas-prod` (empty and unbound during inspection) | Existing Vercel deployment serves the public hostname | Release approval required for remote migrations, deployment and traffic switch. |
 
-Before remote operations, inspect `wrangler.jsonc` and confirm the selected environment, account, Worker, binding name and database ID in the command output. Never use `--remote` while the binding still points at `atlas-local`'s placeholder ID. Keep the sandbox and production bindings separate in checked-in configuration; secrets belong in `.dev.vars` locally or Wrangler secrets for the matching Worker, never in `VITE_*`, Git, screenshots, or logs. `.dev.vars.example` contains names only.
+Before remote operations, inspect the selected Wrangler configuration and confirm the environment, account, Worker, binding name and database ID in the command output. Never use `--remote` while the binding still points at `atlas-local`'s placeholder ID. Keep separate sandbox and production bindings. Store secrets in `.dev.vars` locally or Wrangler secrets for the matching Worker. `.dev.vars.example` contains names only.
 
 Local setup and migrations:
 
@@ -31,6 +31,19 @@ npm run build
 ```
 
 Before running remote sandbox commands, authenticate with Wrangler, verify the intended account, and configure isolated provider credentials. Generate a stable secret named `RECEIPT_TOKEN_KEY` for each environment and keep its previous value in the release secret backup. Changing this key changes the links generated for old submissions. Apply migrations to the sandbox only and verify its schema and test data. Use a protected, minimized fixture export for the recovery rehearsal.
+
+Set `ATLAS_SANDBOX_ACCOUNT_ID`, `ATLAS_SANDBOX_D1_ID`, and `ATLAS_SANDBOX_SUBDOMAIN` in the local shell. The first two values come from the private release record. The third is the single label before `.workers.dev` shown in the Workers account settings. The sandbox configuration uses the bundled catalogue, disables the live card editor, and has no custom-domain route.
+
+```powershell
+npm run sandbox:config
+npm run build:worker
+npx wrangler deploy --dry-run --config .wrangler/atlas-sandbox.json
+npx wrangler whoami
+npx wrangler d1 migrations apply DB --remote --config .wrangler/atlas-sandbox.json
+npx wrangler deploy --config .wrangler/atlas-sandbox.json
+```
+
+After the dry run, confirm Wrangler is authenticated and the displayed D1 binding is `atlas-sandbox` before running the two remote commands. Register the sandbox's exact `/api/auth/discord/callback` on the separate Discord app. Reserve the production origin and binding for the approved production configuration.
 
 ## Free-tier limits and usage response
 
