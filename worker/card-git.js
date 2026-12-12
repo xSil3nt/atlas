@@ -12,9 +12,21 @@ function base64url(bytes) {
 }
 
 function pemBytes(pem) {
-  const body = pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g, '');
-  const binary = atob(body);
-  return Uint8Array.from(binary, char => char.charCodeAt(0));
+  const body = /^-----BEGIN (RSA PRIVATE KEY|PRIVATE KEY)-----([\s\S]+)-----END \1-----$/.exec(pem.trim());
+  if (!body) throw new Error('GitHub App private key must be a PEM file.');
+  const key = Uint8Array.from(atob(body[2].replace(/\s/g, '')), char => char.charCodeAt(0));
+  if (body[1] === 'PRIVATE KEY') return key;
+
+  // GitHub delivers PKCS#1 PEM. Web Crypto expects a PKCS#8 sequence.
+  const algorithm = [0x02, 0x01, 0x00, 0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7,
+    0x0d, 0x01, 0x01, 0x01, 0x05, 0x00];
+  if (key.length < 256 || key.length > 65000) throw new Error('Invalid GitHub App RSA key.');
+  const octets = [0x04, 0x82, key.length >>> 8, key.length & 255];
+  const size = algorithm.length + octets.length + key.length;
+  const wrapped = new Uint8Array(size + 4);
+  wrapped.set([0x30, 0x82, size >>> 8, size & 255, ...algorithm, ...octets]);
+  wrapped.set(key, wrapped.length - key.length);
+  return wrapped;
 }
 
 export async function createInstallationToken(env, { fetchImpl = fetch, now = Date.now } = {}) {
@@ -104,9 +116,17 @@ export async function readCardTreePaths(token, ref, options = {}) {
 }
 
 export async function createCardBlob(token, bytes, options = {}) {
-  const binary = Array.from(bytes, byte => String.fromCharCode(byte)).join('');
+  let encoded;
+  if (typeof bytes.toBase64 === 'function') encoded = bytes.toBase64();
+  else {
+    let binary = '';
+    for (let offset = 0; offset < bytes.length; offset += 8192) {
+      binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+    }
+    encoded = btoa(binary);
+  }
   const result = await request('/git/blobs', token, {
-    ...options, method: 'POST', body: { content: btoa(binary), encoding: 'base64' },
+    ...options, method: 'POST', body: { content: encoded, encoding: 'base64' },
   });
   return result.sha;
 }

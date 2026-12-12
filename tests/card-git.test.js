@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { generateKeyPairSync } from 'node:crypto';
 import {
   advanceCardRef,
   commitCardChanges,
@@ -46,6 +47,15 @@ test('card artwork is uploaded as one base64 Git blob and returns only its SHA',
   assert.equal(result, sha);
   assert.equal(request.url, 'https://api.github.com/repos/xSil3nt/lifestitchr-cards/git/blobs');
   assert.deepEqual(request.body, { content: 'AAF//w==', encoding: 'base64' });
+});
+
+test('GitHub PKCS#1 PEM works with the Worker Web Crypto signing path', async () => {
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs1', format: 'pem' },
+    publicKeyEncoding: { type: 'spki', format: 'pem' } });
+  const result = await createInstallationToken({
+    GITHUB_APP_ID: '123', GITHUB_INSTALLATION_ID: '456', GITHUB_APP_PRIVATE_KEY: privateKey,
+  }, { fetchImpl: async () => Response.json({ token: 'fixture' }) });
+  assert.equal(result.token, 'fixture');
 });
 
 test('card commit checks base, creates one tree and commit, records candidate before non-force ref advance', async () => {
