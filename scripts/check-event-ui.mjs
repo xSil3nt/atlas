@@ -1,9 +1,9 @@
 import { chromium, expect } from '@playwright/test';
-import * as THREE from 'three';
 import { readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FALLBACK_SHA } from '../shared/cards-source.js';
+import { dragSeal } from './pack-test-helpers.mjs';
 
 const origin = process.env.ATLAS_TEST_URL || 'http://127.0.0.1:5174';
 const viewport = { width: Number(process.env.ATLAS_TEST_WIDTH || 1440), height: 900 };
@@ -26,23 +26,6 @@ let status = 'building';
 let openedCount = 0;
 let submission = null;
 const browser = await chromium.launch({ headless: true, args: ['--use-angle=d3d11', '--use-gl=angle'] });
-
-async function dragEventSeal(page) {
-  const root = page.locator('.event-pack-viewport');
-  const scene = root.locator('#scene');
-  const bounds = await scene.boundingBox();
-  if (!bounds) throw new Error('Event pack scene is not visible.');
-  const camera = new THREE.PerspectiveCamera(36, bounds.width / bounds.height, .1, 60);
-  camera.position.set(0, .05, 7.5); camera.lookAt(0, 0, 0); camera.updateMatrixWorld();
-  const seal = new THREE.Vector3(0, 1.75, .088).applyEuler(new THREE.Euler(-.07, -.2, -.095)).project(camera);
-  const x = bounds.x + (seal.x + 1) * bounds.width / 2;
-  const y = bounds.y + (1 - seal.y) * bounds.height / 2;
-  const dx = -Math.ceil(Math.min(bounds.width * .65, bounds.height * .48) * .93);
-  if (![x, y, dx].every(Number.isFinite) || x < 0 || y < 0) throw new Error(`Invalid event seal position: ${JSON.stringify({ bounds, x, y, dx })}`);
-  await page.mouse.move(x, y); await page.mouse.down();
-  await page.mouse.move(x + dx, y, { steps: 12 }); await page.mouse.up();
-  await page.waitForFunction(() => document.querySelector('.event-pack-viewport')?.dataset.phase === 'browsing', null, { timeout: 15000 });
-}
 
 try {
   const context = await browser.newContext({ acceptDownloads: true, viewport });
@@ -113,7 +96,7 @@ try {
   if (process.env.ATLAS_EVENT_UI_SCREENSHOT) {
     await page.screenshot({ path: process.env.ATLAS_EVENT_UI_SCREENSHOT });
   }
-  await dragEventSeal(page);
+  await dragSeal(page, adapter.locator('.event-pack-viewport'));
   await adapter.getByRole('button', { name: 'Skip' }).click();
   await expect(adapter.locator('#result-grid .result-card')).toHaveCount(12);
   await expect(adapter.locator('#result-grid')).toContainText('Server-issued Event Card');
