@@ -1,5 +1,5 @@
 import { put } from "@vercel/blob";
-import { MAX_ATLAS_UPLOAD_BYTES } from "../shared/atlas-upload.js";
+import { MAX_ATLAS_UPLOAD_BYTES } from "../shared/catalog.js";
 
 const FREEIMAGE_UPLOAD_URL = "https://freeimage.host/api/1/upload";
 const FREEIMAGE_HOSTS = new Set(["iili.io", "freeimage.host"]);
