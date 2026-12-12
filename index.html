@@ -22,6 +22,7 @@
     <button class="nav-tab" data-tab="Resource">Resource Deck</button>
     <a href="#packs" class="nav-tab packs-link" hidden aria-controls="packs-view">Packs</a>
   </nav>
+  <button id="account-toggle" type="button" class="nav-tab" hidden>Sign in</button>
 </header>
 
 <div id="layout">
@@ -145,7 +146,32 @@
 </dialog>
 <div id="toast-container" aria-live="polite" aria-atomic="true"></div>
 
-<dialog id="atlas-export" aria-labelledby="atlas-export-title">
+<dialog id="account-dialog" class="atlas-dialog" aria-labelledby="account-title">
+  <h2 id="account-title">Atlas account</h2>
+  <p id="account-status" role="status"></p>
+  <a id="discord-signin" href="/api/auth/discord">Sign in with Discord</a>
+  <form id="account-controls" hidden>
+    <p>Your display name and avatar appear in events you join.</p>
+    <label>Display name <input id="account-name" maxlength="80" required></label>
+    <label>Avatar <select id="account-avatar">
+      <option value="">Keep current avatar</option>
+      <option value="none">No avatar</option>
+      <option value="blood">Blood</option>
+      <option value="brain">Brain</option>
+      <option value="eye">Eye</option>
+      <option value="heart">Heart</option>
+      <option value="soul">Soul</option>
+    </select></label>
+    <div class="atlas-dialog-actions">
+      <button value="save">Save profile</button>
+      <a href="/api/account/export" download="atlas-account.json">Export account</a>
+      <button value="logout" formnovalidate>Sign out</button>
+      <button value="delete" formnovalidate>Delete account</button>
+    </div>
+  </form>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+<dialog id="atlas-export" class="atlas-dialog" aria-labelledby="atlas-export-title">
   <form method="dialog">
     <h2 id="atlas-export-title">Export TTSim sheet</h2>
     <p>Link sharing uploads the sheet to Freeimage.host, where anyone with the link can view it.</p>
@@ -155,5 +181,6 @@
   </form>
 </dialog>
 <script type="module" src="/app.js"></script>
+<script type="module" src="/shared/account-menu.js"></script>
 </body>
 </html>
