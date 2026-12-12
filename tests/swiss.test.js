@@ -47,6 +47,30 @@ test('pairs near scores deterministically and avoids a rematch when possible', (
   assert.deepEqual(pairRound(entrants, history, { round: 2, seed: 13 }), first);
 });
 
+test('uses the pairing seed as a deterministic fallback when players have no assigned seeds', () => {
+  const entrants = ['a', 'b', 'c', 'd', 'e', 'f'].map(id => ({ id }));
+  const first = pairRound(entrants, [], { round: 1, seed: 13 });
+  assert.deepEqual(pairRound(entrants, [], { round: 1, seed: 13 }), first);
+  assert.notDeepEqual(pairRound(entrants, [], { round: 1, seed: 14 }).pairs, first.pairs);
+});
+
+test('assigned player seeds take precedence over the pairing seed', () => {
+  const entrants = players('a', 'b', 'c', 'd');
+  const first = pairRound(entrants, [], { round: 1, seed: 13 });
+  assert.deepEqual(pairRound(entrants, [], { round: 1, seed: 14 }).pairs, first.pairs);
+});
+
+test('pairing accepts custom scoring when ranking players by score', () => {
+  const entrants = players('a', 'b', 'c', 'd');
+  const history = [
+    { player1Id: 'a', player2Id: 'b', winnerId: 'a' },
+    { player1Id: 'c', player2Id: 'd', result: 'draw' },
+  ];
+  const standard = pairRound(entrants, history, { round: 2 });
+  const custom = pairRound(entrants, history, { round: 2, scoring: { win: 3, draw: 3, loss: 0 } });
+  assert.notDeepEqual(custom.pairs, standard.pairs);
+});
+
 test('gives the lowest eligible player with fewest byes the bye', () => {
   const entrants = players('a', 'b', 'c');
   const history = [

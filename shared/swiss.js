@@ -12,6 +12,16 @@ function stableSeed(player) {
   return Number.isFinite(player.seed) ? player.seed : Number.MAX_SAFE_INTEGER;
 }
 
+function seededRank(id, seed) {
+  const value = `${String(seed ?? '')}:${String(id)}`;
+  let hash = 2166136261;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
 function stablePlayers(players) {
   return [...players].sort((a, b) => stableSeed(a) - stableSeed(b) || String(a.id).localeCompare(String(b.id)));
 }
@@ -82,10 +92,16 @@ function pairKey(pairs, seedIndex) {
 }
 
 /** Build a deterministic Swiss round. `nodeLimit` bounds the rematch-avoidance search. */
-export function pairRound(players, matches, { round, seed, nodeLimit = 50000 } = {}) {
+export function pairRound(players, matches, { round, seed, nodeLimit = 50000, scoring = DEFAULT_SCORING } = {}) {
   if (!Number.isSafeInteger(round) || round < 1) throw new TypeError('round must be a positive integer');
   if (!Number.isSafeInteger(nodeLimit) || nodeLimit < 1) throw new TypeError('nodeLimit must be positive');
-  const table = standings(players, matches);
+  const table = standings(players, matches, { scoring });
+  const rank = new Map(players.map(player => [player.id, Number.isFinite(player.seed)
+    ? [0, player.seed, String(player.id)]
+    : [1, seededRank(player.id, seed), String(player.id)]]));
+  table.sort((a, b) => b.matchPoints - a.matchPoints || b.omw - a.omw ||
+    rank.get(a.id)[0] - rank.get(b.id)[0] || rank.get(a.id)[1] - rank.get(b.id)[1] ||
+    rank.get(a.id)[2].localeCompare(rank.get(b.id)[2]));
   const order = table.map(row => row.id);
   const seedIndex = new Map(order.map((id, index) => [id, index]));
   const ids = [...order];
@@ -98,9 +114,13 @@ export function pairRound(players, matches, { round, seed, nodeLimit = 50000 } =
     ids.splice(ids.indexOf(selected), 1);
   }
 
-  const rematched = (a, b) => matches.some(match =>
-    (match.player1Id === a && match.player2Id === b || match.player1Id === b && match.player2Id === a) &&
-    (match.winnerId != null || match.result === 'draw'));
+  const rematchKeys = new Set();
+  for (const match of matches) {
+    if (match.player2Id != null && (match.winnerId != null || match.result === 'draw')) {
+      rematchKeys.add(JSON.stringify([match.player1Id, match.player2Id].sort()));
+    }
+  }
+  const rematched = (a, b) => rematchKeys.has(JSON.stringify([a, b].sort()));
   const score = new Map(table.map(row => [row.id, row.matchPoints]));
   let nodes = 0;
   let best = null;
