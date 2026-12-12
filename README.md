@@ -11,4 +11,11 @@ npm ci
 npm run dev
 ```
 
-`npm run build` outputs to `dist`, `npm test` runs the tests, and card data loads from `xSil3nt/lifestitchr-cards`.
+For the local Worker and D1 database, copy `.dev.vars.example` to `.dev.vars` and run:
+
+```sh
+npm run db:local
+npm run dev:worker
+```
+
+`npm run build` builds the frontend, `npm test` runs the tests, and card data loads from `xSil3nt/lifestitchr-cards`.

@@ -7,4 +7,9 @@ lifestitchr-cards/
 
 node_modules/
 dist/
+.vite/
 test-results/
+.atlas-catalog/
+.wrangler/
+.dev.vars*
+!.dev.vars.example
