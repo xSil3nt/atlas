@@ -48,6 +48,7 @@ export function normalizeSavedDeck(deck = {}) {
     name: String(deck.name || 'Untitled deck').trim().slice(0, 80) || 'Untitled deck',
     mode: validMode(deck.mode),
     notes: String(deck.notes || '').slice(0, 4000),
+    cover: deck.cover ? String(deck.cover).slice(0, 1000) : null,
     contents: { main: section(deck.contents?.main), resource: section(deck.contents?.resource) },
     casualPool: section(deck.casualPool),
     packsOpened: Math.min(MAX_LIMITED_PACKS, Math.max(0, Number.isSafeInteger(deck.packsOpened) ? deck.packsOpened : 0)),

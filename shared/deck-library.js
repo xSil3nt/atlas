@@ -35,10 +35,16 @@ export function mountDeckLibrary({ getWorkingDeck, getGuestWorkingDeck = getWork
     h('option', { value: 'all', text: 'All modes' }), h('option', { value: 'normal', text: 'Constructed' }),
     h('option', { value: 'pack', text: 'Limited' }), h('option', { value: 'anarchy', text: 'Anarchy' }),
   ]);
+  const favoritesOnly = h('input', { type: 'checkbox', 'aria-label': 'Show favorites only' });
+  const favoritesLabel = h('label', { className: 'deck-library__favorite-filter' }, [favoritesOnly, document.createTextNode(' Favorites')]);
   const rows = h('div', { className: 'deck-library__list' });
   const editor = h('section', { className: 'deck-library__editor', hidden: '' });
   const editName = h('input', { maxlength: '80', placeholder: 'Deck name', 'aria-label': 'Deck name' });
   const editNotes = h('textarea', { maxlength: '5000', placeholder: 'Private notes', 'aria-label': 'Private notes' });
+  const coverPicker = h('select', { 'aria-label': 'Cover artwork' });
+  const favoriteButton = h('button', { type: 'button', text: 'Add to favorites' });
+  const versions = h('select', { 'aria-label': 'Saved deck versions' });
+  const restoreVersionButton = h('button', { type: 'button', text: 'Restore version' });
   const visibility = h('select', { 'aria-label': 'Deck sharing' }, [
     h('option', { value: 'private', text: 'Private' }), h('option', { value: 'unlisted', text: 'Unlisted link' }), h('option', { value: 'public', text: 'Public' }),
   ]);
@@ -52,8 +58,8 @@ export function mountDeckLibrary({ getWorkingDeck, getGuestWorkingDeck = getWork
   const deleteButton = h('button', { type: 'button', text: 'Delete' });
   const duplicateButton = h('button', { type: 'button', text: 'Duplicate' });
   const copyConflictButton = h('button', { type: 'button', text: 'Save conflict as a copy' });
-  editorActions.append(openButton, saveButton, shareButton, copyLinkButton, archiveButton, deleteButton, duplicateButton, copyConflictButton);
-  editor.append(editName, editNotes, visibility, shareUrl, editorActions);
+  editorActions.append(openButton, saveButton, favoriteButton, archiveButton, deleteButton, duplicateButton, copyConflictButton, restoreVersionButton, shareButton, copyLinkButton);
+  editor.append(editName, editNotes, coverPicker, versions, visibility, shareUrl, editorActions);
   const newName = h('input', { maxlength: '80', placeholder: 'Name for current deck', 'aria-label': 'Name for current deck' });
   const accountDestination = h('option', { value: 'account', text: 'To my account' });
   const saveDestination = h('select', { 'aria-label': 'Save destination' }, [h('option', { value: 'device', text: 'On this device' }), accountDestination]);
@@ -65,7 +71,7 @@ export function mountDeckLibrary({ getWorkingDeck, getGuestWorkingDeck = getWork
   const confirmImport = h('button', { type: 'button', text: 'Import selected' });
   importPicker.append(h('legend', { text: 'Copy selected guest decks to this account' }), importChoices, confirmImport);
   const close = h('button', { type: 'submit', text: 'Done' });
-  form.append(title, search, sort, modeFilter, rows, editor, newName, saveDestination, saveCurrentButton, importButton, importPicker, exportButton, status, close);
+  form.append(title, search, sort, modeFilter, favoritesLabel, rows, editor, newName, saveDestination, saveCurrentButton, importButton, importPicker, exportButton, status, close);
   dialog.append(form); document.body.append(dialog);
 
   let localDecks = readLocalDecks(localStorage).decks;
@@ -122,13 +128,35 @@ export function mountDeckLibrary({ getWorkingDeck, getGuestWorkingDeck = getWork
     editNotes.value = value.notes || '';
     visibility.value = value.visibility || 'private';
     shareUrl.value = value.shareToken && value.visibility !== 'private' ? `${location.origin}/share/${value.shareToken}` : '';
+    const paths = [...new Set([...Object.keys(value.contents?.main || {}), ...Object.keys(value.contents?.resource || {})])].sort();
+    coverPicker.replaceChildren(h('option', { value: '', text: 'No cover' }));
+    if (value.cover && !paths.includes(value.cover)) coverPicker.append(h('option', { value: value.cover, text: `Current cover · ${value.cover}` }));
+    for (const path of paths) coverPicker.append(h('option', { value: path, text: path }));
+    coverPicker.value = value.cover || '';
+    favoriteButton.textContent = value.favorite ? 'Remove favorite' : 'Add to favorites';
     editor.hidden = false;
     const isCloud = deck.source === 'account';
     saveButton.hidden = deck.source === 'conflict'; shareButton.hidden = !isCloud; copyLinkButton.hidden = !shareUrl.value;
+    visibility.hidden = !isCloud; shareUrl.hidden = !isCloud; versions.hidden = !isCloud; restoreVersionButton.hidden = !isCloud;
     archiveButton.hidden = deck.source === 'conflict'; deleteButton.textContent = isCloud ? 'Delete from account' : 'Delete';
     copyConflictButton.hidden = deck.source !== 'conflict';
     duplicateButton.hidden = deck.source === 'conflict';
+    versions.replaceChildren(h('option', { value: '', text: 'Loading saved versions…' }));
+    if (isCloud) loadVersions(deck.id);
     render();
+  }
+
+  async function loadVersions(deckId) {
+    try {
+      const response = await fetchAccount(`/api/decks/${deckId}/versions`);
+      if (selected?.id !== deckId || selected?.source !== 'account') return;
+      versions.replaceChildren(...(response.versions || []).map(version => h('option', {
+        value: version.revision, text: `Revision ${version.revision} · ${new Date((version.createdAt || 0) * 1000).toLocaleString()}`,
+      })));
+      restoreVersionButton.disabled = !versions.options.length;
+    } catch (error) {
+      if (selected?.id === deckId) { versions.replaceChildren(h('option', { value: '', text: 'Versions unavailable' })); status.textContent = error.message || 'Saved versions could not be loaded.'; }
+    }
   }
 
   function openSelected() {
@@ -162,14 +190,15 @@ export function mountDeckLibrary({ getWorkingDeck, getGuestWorkingDeck = getWork
 
   function render() {
     const query = search.value.trim().toLocaleLowerCase();
-    let values = allItems().filter(deck => `${deck.name} ${deck.notes || ''}`.toLocaleLowerCase().includes(query)
+    let values = allItems().filter(deck => (!favoritesOnly.checked || deck.favorite)
+      && `${deck.name} ${deck.notes || ''}`.toLocaleLowerCase().includes(query)
       && (modeFilter.value === 'all' || deck.mode === modeFilter.value));
     values.sort(sort.value === 'name' ? (a, b) => a.name.localeCompare(b.name) : (a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0));
     rows.replaceChildren();
     if (!values.length) rows.append(h('p', { text: 'No saved decks yet.' }));
     for (const deck of values) {
       const row = h('button', { type: 'button', className: `deck-library__row${selected?.id === deck.id && selected?.source === deck.source ? ' is-selected' : ''}` });
-      row.append(h('strong', { text: deck.name }), h('span', { text: `${MODE_NAMES[deck.mode] || 'Constructed'} · ${deck.source === 'device' ? 'On this device' : deck.source === 'conflict' ? 'Conflict copy' : 'Account'}${deck.archivedAt ? ' · Archived' : ''}${pending.some(item => item.deckId === deck.id) ? ' · Pending' : ''}` }));
+      row.append(h('strong', { text: `${deck.favorite ? '★ ' : ''}${deck.name}` }), h('span', { text: `${MODE_NAMES[deck.mode] || 'Constructed'} · ${deck.source === 'device' ? 'On this device' : deck.source === 'conflict' ? 'Conflict copy' : 'Account'}${deck.archivedAt ? ' · Archived' : ''}${pending.some(item => item.deckId === deck.id) ? ' · Pending' : ''}` }));
       row.addEventListener('click', () => selectDeck(deck)); rows.append(row);
     }
   }
@@ -189,7 +218,8 @@ export function mountDeckLibrary({ getWorkingDeck, getGuestWorkingDeck = getWork
         after = response.after || null;
       } while (after);
       if (requestedAccount !== activeAccountId) return;
-      cloudDecks = loaded;
+      const favoriteIds = new Set(cloudDecks.filter(deck => deck.favorite).map(deck => deck.id));
+      cloudDecks = loaded.map(deck => ({ ...deck, favorite: favoriteIds.has(deck.id) }));
       persistAccount();
       await flushPending();
     } catch (error) { status.textContent = `${error.message || 'Account decks could not be refreshed.'} Cached account decks remain available.`; }
@@ -226,7 +256,7 @@ export function mountDeckLibrary({ getWorkingDeck, getGuestWorkingDeck = getWork
     const isCloud = selected.source === 'account';
     const deck = isCloud ? cloudDecks.find(value => value.id === selected.id) : localDecks.find(value => value.id === selected.id);
     if (!deck) return;
-    const fields = { name: editName.value.trim() || 'Untitled deck', notes: editNotes.value };
+    const fields = { name: editName.value.trim() || 'Untitled deck', notes: editNotes.value, cover: coverPicker.value || null };
     if (!isCloud) {
       deck.name = fields.name; deck.notes = fields.notes; deck.updatedAt = new Date().toISOString();
       persistLocal('Deck details saved on this device.'); render(); return;
@@ -284,6 +314,37 @@ export function mountDeckLibrary({ getWorkingDeck, getGuestWorkingDeck = getWork
       const response = await fetchAccount('/api/decks', { method: 'POST', body });
       cloudDecks.unshift(response.deck || response); conflicts = conflicts.filter(deck => deck.id !== local.id); persistAccount('Conflict saved as a separate account deck.'); render();
     } catch (error) { status.textContent = error.message || 'Could not save the conflict copy. It remains on this device.'; }
+  }
+
+  function toggleFavorite() {
+    if (!selected) return;
+    const list = selected.source === 'account' ? cloudDecks : selected.source === 'conflict' ? conflicts : localDecks;
+    const deck = list.find(item => item.id === selected.id);
+    if (!deck) return;
+    deck.favorite = !deck.favorite;
+    favoriteButton.textContent = deck.favorite ? 'Remove favorite' : 'Add to favorites';
+    if (selected.source === 'device') persistLocal('Favorite updated on this device.');
+    else persistAccount('Favorite updated on this device.');
+    selected = { ...deck, source: selected.source };
+    render();
+  }
+
+  async function restoreVersion() {
+    const deck = cloudDecks.find(value => value.id === selected?.id);
+    const revision = Number(versions.value);
+    if (!deck || !Number.isSafeInteger(revision) || revision < 1) return;
+    const body = { revision, expectedRevision: deck.revision, operationKey: operationKey() };
+    try {
+      const response = await fetchAccount(`/api/decks/${deck.id}/restore`, { method: 'POST', body });
+      Object.assign(deck, response.deck || response);
+      persistAccount(`Restored revision ${revision} as a new saved version.`);
+      if (activeCloudId === deck.id) {
+        preserveWorking(deck);
+        applyWorkingDeck({ mode: deck.mode, main: copy(deck.contents.main || {}), resource: copy(deck.contents.resource || {}),
+          inventory: copy(deck.casualPool || {}), casualPool: copy(deck.casualPool || {}), packsOpened: deck.packsOpened || 0, catalogSha: deck.catalogSha });
+      }
+      selectDeck({ ...cloudLocal(deck), source: 'account' });
+    } catch (error) { status.textContent = error.message || 'Version could not be restored.'; }
   }
 
   function prepareImport() {
@@ -391,6 +452,8 @@ export function mountDeckLibrary({ getWorkingDeck, getGuestWorkingDeck = getWork
   archiveButton.addEventListener('click', archiveSelected);
   deleteButton.addEventListener('click', deleteSelected);
   duplicateButton.addEventListener('click', duplicateSelected);
+  favoriteButton.addEventListener('click', toggleFavorite);
+  restoreVersionButton.addEventListener('click', restoreVersion);
   copyConflictButton.addEventListener('click', saveConflictCopy);
   saveCurrentButton.addEventListener('click', saveCurrent);
   exportButton.addEventListener('click', () => {
@@ -400,7 +463,7 @@ export function mountDeckLibrary({ getWorkingDeck, getGuestWorkingDeck = getWork
     status.textContent = 'Local decks exported as JSON.';
   });
   importButton.addEventListener('click', prepareImport); confirmImport.addEventListener('click', importSelected);
-  search.addEventListener('input', render); sort.addEventListener('change', render); modeFilter.addEventListener('change', render);
+  search.addEventListener('input', render); sort.addEventListener('change', render); modeFilter.addEventListener('change', render); favoritesOnly.addEventListener('change', render);
   trigger.addEventListener('click', async () => { cacheAccount(); render(); dialog.showModal(); await loadCloud(); });
   document.addEventListener('atlas-account-change', () => { cacheAccount(); render(); });
   render();

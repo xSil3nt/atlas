@@ -10,11 +10,13 @@ function memoryStorage(initial = null) {
 test('local named decks persist normalized sections, notes and mode without touching working storage', () => {
   const storage = memoryStorage();
   const deck = createLocalDeck({ name: '  Evening list ', mode: 'pack', notes: 'Try more resource cards',
-    contents: { main: { 'B\\two.png': 2, 'A/one.png': 1 }, resource: { 'Corpse/c.png': 0 } }, casualPool: { 'Card/x.png': 3 }, packsOpened: 99 }, { id: 'local-1' });
+    cover: 'A/one.png', favorite: true, contents: { main: { 'B\\two.png': 2, 'A/one.png': 1 }, resource: { 'Corpse/c.png': 0 } }, casualPool: { 'Card/x.png': 3 }, packsOpened: 99 }, { id: 'local-1' });
   assert.equal(deck.name, 'Evening list');
   assert.deepEqual(deck.contents.main, { 'A/one.png': 1, 'B/two.png': 2 });
   assert.deepEqual(deck.contents.resource, {});
   assert.equal(deck.packsOpened, 6);
+  assert.equal(deck.cover, 'A/one.png');
+  assert.equal(deck.favorite, true);
   assert.equal(writeLocalDecks([deck], storage).ok, true);
   assert.deepEqual(readLocalDecks(storage).decks, [deck]);
 });
