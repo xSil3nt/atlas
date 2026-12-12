@@ -22,6 +22,7 @@
     "deploy:check": "npm run build:worker && wrangler deploy --dry-run",
     "check:atlas-ui": "node scripts/check-atlas-ui.mjs",
     "check:events": "node scripts/check-event-rehearsal.mjs",
+    "check:event-ui": "node scripts/check-event-ui.mjs",
     "sandbox:config": "node scripts/sandbox-config.mjs"
   },
   "devDependencies": {

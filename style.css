@@ -2257,7 +2257,7 @@ body > header:has(#atlas-menu[open]) { z-index: 95; }
 .event-builder-actions { margin-top: 1rem; }
 .event-builder-pool { padding: .5rem 0; border-bottom: 1px solid var(--border); }
 .event-pack-dialog { width: min(58rem, calc(100% - 1rem)); padding: .7rem; }
-.event-pack-viewport { min-height: min(66dvh, 37rem); margin-top: .5rem; }
+.event-pack-viewport { height: min(66dvh, 37rem); margin-top: .5rem; }
 
 .deck-library .deck-library__form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .55rem; margin: 0; }
 .deck-library h2, .deck-library__list, .deck-library__editor, .deck-library__imports, .deck-library__status { grid-column: 1 / -1; }
