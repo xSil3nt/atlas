@@ -555,7 +555,7 @@ function renderFilterRow() {
     btn.title = resource;
     btn.setAttribute("aria-label", `Filter ${resource}`);
     btn.innerHTML =
-      `<img class="rtoken filter-pill-icon" src="tokens/${resource.toLowerCase()}.png" alt="">` +
+      `<img class="rtoken filter-pill-icon" src="/tokens/${resource.toLowerCase()}.png" alt="">` +
       `<span class="filter-pill-label">${resource}</span>`;
     btn.addEventListener("click", () => {
       if (activeFilters.has(resource)) activeFilters.delete(resource);
@@ -960,7 +960,7 @@ function removeResourceCard(cardUrl) {
 }
 
 function resourceIcon(resource) {
-  return `<img class="rtoken" src="tokens/${resource.toLowerCase()}.png" alt="${resource}" title="${resource}">`;
+  return `<img class="rtoken" src="/tokens/${resource.toLowerCase()}.png" alt="${resource}" title="${resource}">`;
 }
 
 function deckResourceCost() {
