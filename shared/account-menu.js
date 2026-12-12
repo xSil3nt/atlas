@@ -1,12 +1,25 @@
 let account = null;
+let signout;
 
-export async function accountRequest(path, { method = 'GET', body } = {}) {
-  const headers = {};
-  if (method !== 'GET' && account?.csrf) headers['X-Atlas-CSRF'] = account.csrf;
-  if (body !== undefined) headers['Content-Type'] = 'application/json';
-  const response = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+export function setSignoutHandler(handler) { signout = handler; }
+
+export function atlasFetch(path, options = {}) {
+  const headers = new Headers(options.headers);
+  if (options.method && options.method !== 'GET' && account?.csrf) headers.set('X-Atlas-CSRF', account.csrf);
+  return fetch(path, { ...options, headers });
+}
+
+export async function accountRequest(path, { method = 'GET', body, headers = {} } = {}) {
+  const requestHeaders = new Headers(headers);
+  const binary = body instanceof Blob;
+  if (body !== undefined && !binary) requestHeaders.set('Content-Type', 'application/json');
+  const response = await atlasFetch(path, {
+    method, headers: requestHeaders, body: body === undefined || binary ? body : JSON.stringify(body),
+  });
   const result = await response.json().catch(() => null);
-  if (!response.ok || !result) throw Error(result?.error || 'Atlas is temporarily unavailable.');
+  if (!response.ok || !result) {
+    throw Object.assign(Error(result?.error || 'Atlas is temporarily unavailable.'), { status: response.status, data: result });
+  }
   return result;
 }
 
@@ -27,6 +40,8 @@ async function mountAccount() {
     signIn.hidden = Boolean(account?.user);
     controls.hidden = !account?.user;
     button.textContent = account?.user ? 'Account' : 'Sign in';
+    document.getElementById('cards-admin-link').hidden = account?.user?.role !== 'admin';
+    document.getElementById('accounts-admin-link').hidden = account?.user?.role !== 'admin';
     name.value = account?.user?.name ?? '';
     avatar.value = '';
     document.dispatchEvent(new CustomEvent('atlas-account-change', { detail: atlasAccount() }));
@@ -44,6 +59,7 @@ async function mountAccount() {
     signIn.href = '/api/auth/discord?' + new URLSearchParams({ return: returnPath });
     dialog.showModal();
   });
+  dialog.addEventListener('close', () => document.querySelector('#atlas-menu summary')?.focus());
   const failures = {
     expired: 'Sign-in expired. Try again.',
     unavailable: 'Discord sign-in is unavailable. Try again later.',
@@ -64,13 +80,18 @@ async function mountAccount() {
     status.textContent = '';
     try {
       if (action === 'logout') {
+        const previousId = account?.user?.id;
+        dialog.close();
+        if (signout && !await signout.prepareSignout()) return;
         await accountRequest('/api/logout', { method: 'POST' });
+        signout?.clearAccountCache(previousId);
         account = null;
         render();
-        dialog.close();
       } else if (action === 'delete') {
         if (!window.confirm('Delete your Atlas account and anonymize your event history?')) return;
+        const previousId = account?.user?.id;
         await accountRequest('/api/account', { method: 'DELETE', body: { confirm: 'delete' } });
+        signout?.clearAccountCache(previousId);
         account = null;
         render();
         dialog.close();
@@ -83,8 +104,9 @@ async function mountAccount() {
       }
     } catch (error) {
       status.textContent = error.message;
+      if (!dialog.open) dialog.showModal();
     }
   });
 }
 
-mountAccount();
+export const accountReady = mountAccount();

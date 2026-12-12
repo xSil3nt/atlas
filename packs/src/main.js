@@ -22,6 +22,7 @@ function results() {
     attachPreview(slot, { ...card, url: cardUrl(card) });
   });
 }
+
 function state({phase,index,total}) {
   document.body.dataset.phase=phase;
   if(phase==='sealed') $('#result-grid').replaceChildren();
@@ -100,4 +101,74 @@ return {restart() {
     engine.last=performance.now();engine.resize();engine.renderer.setAnimationLoop(engine.frame);
   }
 }};
+}
+
+/** Mount the same 3D opener around server-issued event packs, without casual grants. */
+export function mountEventPacks(root, initialPack, getNextPack, { canOpen = () => true, attachPreview = () => {} } = {}) {
+  if (!root || !Array.isArray(initialPack) || typeof getNextPack !== 'function') throw new TypeError('An opened event pack and a next-pack function are required.');
+  const $ = selector => root.querySelector(selector);
+  const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+  root.innerHTML = `<section class="pack-stage event-pack-stage" aria-label="Event pack opener"><div id="scene"></div><div id="error" role="alert" hidden></div>
+    <section id="results" aria-labelledby="event-pack-results-title" hidden><div class="results-header"><h2 id="event-pack-results-title">Event pack results</h2><button id="primary" type="button" hidden disabled>Next pack <span aria-hidden="true">→</span></button></div><div id="result-grid" class="card-grid"></div></section>
+    <div class="actions"><button id="reveal-all" class="text-button" hidden>Skip</button></div><div id="announcement" class="sr-only" aria-live="polite"></div></section>`;
+  let engine;
+  let disposed = false;
+  const resultGrid = () => $('#result-grid');
+  function tile(card) {
+    return `<div class="result-card" data-rarity="${escape(card.rarity)}"><img src="${escape(cardUrl(card))}" alt="${escape(card.name)}" loading="lazy"><span class="card-name">${escape(card.name)}</span><span>${escape(card.rarity)}</span></div>`;
+  }
+  function showResults() {
+    resultGrid().innerHTML = engine.pack.map(tile).join('');
+    resultGrid().querySelectorAll('.result-card').forEach((slot, index) => attachPreview(slot, {
+      ...engine.pack[index], url: cardUrl(engine.pack[index]),
+    }));
+  }
+  function onState({ phase, index, total }) {
+    if (disposed) return;
+    root.dataset.phase = phase;
+    const summary = phase === 'summary';
+    $('#primary').disabled = !summary || !canOpen();
+    $('#primary').hidden = !summary || !canOpen();
+    $('#reveal-all').hidden = phase !== 'browsing';
+    $('#results').hidden = !summary;
+    $('#scene').hidden = summary;
+    const card = engine?.pack?.[index];
+    if (phase === 'browsing') $('#announcement').textContent = `${card?.name || 'Card'}. ${card?.rarity || ''}. Card ${index + 1} of ${total}.`;
+    if (phase === 'summary') { showResults(); $('#announcement').textContent = 'Event pack complete. Hold Z or Alt over a card to preview, or long press on touch.'; }
+  }
+  function showError(message) {
+    $('#error').hidden = false;
+    $('#error').textContent = message;
+    $('#primary').disabled = true;
+  }
+  const init = async () => {
+    try {
+      if (initialPack.length !== 12) throw new Error('The event pack could not be displayed. Use the card list instead.');
+      await preloadCards(initialPack);
+      if (disposed) return;
+      engine = new PackScene($('#scene'), {
+        initialPack,
+        makePack: () => initialPack,
+        getNextPack,
+        canOpen,
+        onState,
+        onError: showError,
+      });
+    } catch (error) {
+      showError(error.message || 'The 3D renderer is unavailable. Use the card list instead.');
+    }
+  };
+  const onKey = event => {
+    if (disposed || event.repeat || ['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON'].includes(document.activeElement.tagName)) return;
+    if (event.code === 'Space' || event.code === 'ArrowRight') { event.preventDefault(); engine?.primary(); }
+  };
+  $('#primary').addEventListener('click', () => engine?.primary());
+  $('#reveal-all').addEventListener('click', () => engine?.revealAll());
+  document.addEventListener('keydown', onKey);
+  const ready = init();
+  return {
+    ready,
+    dispose() { disposed = true; document.removeEventListener('keydown', onKey); engine?.dispose(); engine = null; },
+    setActive(value) { if (!value) engine?.renderer.setAnimationLoop(null); else if (engine) { engine.last = performance.now(); engine.resize(); engine.renderer.setAnimationLoop(engine.frame); } },
+  };
 }

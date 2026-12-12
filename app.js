@@ -6,6 +6,9 @@ import { mountModeMenu } from './shared/mode-menu.js';
 import { MODES, MAX_LIMITED_PACKS, STORAGE_KEY, identity, readState, limitDeck, grant, availableCopies } from './shared/inventory.js';
 import { deckSizes, deckCopyLimit } from './shared/deck-rules.js';
 import { MAX_ATLAS_UPLOAD_BYTES } from "./shared/atlas-upload.js";
+import { mountDeckLibrary } from './shared/deck-library.js';
+import { accountReady, accountRequest, atlasAccount, atlasFetch, setSignoutHandler } from './shared/account-menu.js';
+import { createLocalDeck, readLocalDecks, writeLocalDecks } from './shared/local-decks.js';
 const ATLAS_COLS = 10;
 const ATLAS_ROWS = 7;
 const MAX_COPIES = 3;
@@ -109,6 +112,7 @@ if (entry.legacy) {
 }
 const modeMenu = mountModeMenu(document.getElementById('atlas-modes'), next => setMode(next));
 let mode = entry.mode || 'normal', inventory = {}, packsOpened = 0, savedDecks = {normal: {}, pack: {}}, storageWarning = false, persistenceAvailable = true;
+let workingStorageKey = STORAGE_KEY, deckLibrary, openingDeck = false;
 let cardSort = "amount";
 let cardSortReversed = false;
 modeMenu.update(mode, false);
@@ -119,7 +123,44 @@ function mainLimit() { return deckCopyLimit(mode, 'main'); }
 function resourceLimit(card) { return deckCopyLimit(mode, 'resource', card); }
 function snapshot() {
   return {main: Object.fromEntries(Object.values(myDeck).map(c => [identity(c), c.count])),
-    resource: Object.fromEntries((allCards?.resources || []).map(c => [identity(c), resourceCounts[c.url] || 0]))};
+    resource: Object.fromEntries((allCards?.resources || []).filter(c => resourceCounts[c.url])
+      .map(c => [identity(c), resourceCounts[c.url]]))};
+}
+function getWorkingDeck(selectedMode = mode) {
+  const contents = selectedMode === mode ? snapshot() : savedDecks[selectedMode] ?? {};
+  return { ...contents, mode: selectedMode, catalogSha: allCards?.sha ?? null,
+    inventory: selectedMode === 'pack' ? { ...inventory } : {}, packsOpened: selectedMode === 'pack' ? packsOpened : 0 };
+}
+function getGuestWorkingDeck() {
+  try {
+    const { state } = readState(localStorage);
+    if (!state) return null;
+    return { ...state.decks[state.mode], mode: state.mode, catalogSha: allCards?.sha ?? null,
+      inventory: state.mode === 'pack' ? state.inventory : {}, packsOpened: state.mode === 'pack' ? state.packsOpened : 0 };
+  } catch { return null; }
+}
+function applyWorkingDeck(next) {
+  if (!allCards) throw Error('Wait for the card catalogue to load.');
+  openingDeck = true;
+  try {
+    setMode(next.mode, false);
+    if (mode === 'pack') {
+      inventory = { ...next.inventory };
+      packsOpened = next.packsOpened ?? 0;
+      if (packsActive) switchTab(activeTab);
+      packsController?.restart();
+    }
+    const knownPaths = new Set([...Object.values(allCards.decks).flat(), ...allCards.resources].map(identity));
+    const missing = [...Object.keys(next.main ?? {}), ...Object.keys(next.resource ?? {})].filter(path => !knownPaths.has(path));
+    restoreDeck(next);
+    clearAtlasLink();
+    renderMode();
+    renderGrid();
+    renderSidebar();
+    if (missing.length) showWarning(`${missing.length} saved card ${missing.length === 1 ? 'path is' : 'paths are'} missing from the current catalogue.`);
+  } finally {
+    openingDeck = false;
+  }
 }
 function restoreDeck(value = {}) {
   const {main, resource} = getDeckCounts(value);
@@ -139,9 +180,21 @@ function getDeckCounts(value) {
 function saveState() {
   if (!modesEnabled || !allCards) return;
   savedDecks[mode] = snapshot();
+  if (!openingDeck) deckLibrary?.trackWorkingDeck();
   if (!persistenceAvailable) return;
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify({version: 1, mode, inventory, packsOpened, decks: savedDecks})); }
+  try { localStorage.setItem(workingStorageKey, JSON.stringify({version: 1, mode, inventory, packsOpened, decks: savedDecks})); }
   catch { warnStorage(); }
+}
+function restoreWorkingState(account) {
+  workingStorageKey = account?.id ? `${STORAGE_KEY}:account:${account.id}` : STORAGE_KEY;
+  let loaded;
+  try { loaded = readState(localStorage, workingStorageKey); } catch { loaded = { failed: true }; }
+  if (loaded.failed) warnStorage();
+  const saved = loaded.state;
+  inventory = saved?.inventory ?? {};
+  packsOpened = saved?.packsOpened ?? 0;
+  savedDecks = saved?.decks ?? { normal: {}, pack: {}, anarchy: {} };
+  mode = saved?.mode ?? 'normal';
 }
 function warnStorage() {
   persistenceAvailable = false;
@@ -324,10 +377,8 @@ async function loadCards() {
   }
 
   if (modesEnabled) {
-    let loaded;
-    try { loaded = readState(localStorage); } catch { loaded = {failed: true}; }
-    if (loaded.failed) warnStorage();
-    if (loaded.state) { inventory = loaded.state.inventory; packsOpened = loaded.state.packsOpened; savedDecks = loaded.state.decks; mode = loaded.state.mode; }
+    await accountReady;
+    restoreWorkingState(atlasAccount());
     if (entry.mode) mode = entry.mode;
     else if (new URLSearchParams(location.search).has('deck') || new URLSearchParams(location.search).has('res')) mode = 'normal';
     restoreDeck(savedDecks[mode]); renderMode();
@@ -1561,8 +1612,138 @@ function copyDeckLink() {
   setTimeout(() => { btn.textContent = orig; }, 1500);
 }
 
+function savePublicDeck(deck) {
+  const library = readLocalDecks(localStorage);
+  if (library.failed) throw Error('Local deck library unavailable.');
+  const saved = createLocalDeck({ ...deck, id: undefined });
+  if (!writeLocalDecks([...library.decks, saved], localStorage).ok) throw Error('Local deck library unavailable.');
+}
+
+async function showEventPack(cards, { index, openNextPack }, packCount) {
+  if (!Array.isArray(cards) || cards.length !== 12) return;
+  const { mountEventPacks } = await import('./packs/src/main.js');
+  const dialog = document.createElement('dialog');
+  dialog.className = 'atlas-dialog event-pack-dialog';
+  dialog.setAttribute('aria-label', 'Event pack');
+  const close = document.createElement('button');
+  close.textContent = 'Back to event deck';
+  close.autofocus = true;
+  close.addEventListener('click', () => dialog.close());
+  const viewport = document.createElement('div');
+  viewport.className = 'pack-experience event-pack-viewport';
+  dialog.append(close, viewport);
+  document.body.append(dialog);
+  dialog.showModal();
+  let opened = index + 1;
+  const controller = mountEventPacks(viewport, cards, async () => {
+    const next = await openNextPack();
+    if (next) opened++;
+    return next;
+  }, { canOpen: () => opened < packCount });
+  dialog.addEventListener('close', () => { controller.dispose(); dialog.remove(); }, { once: true });
+}
+
+async function mountAtlasPage(catalog) {
+  const path = location.pathname;
+  const type = /^\/(events|admin|share|verify)(?:\/|$)/.exec(path)?.[1];
+  if (!type) return;
+  await accountReady;
+  const page = document.getElementById('atlas-page');
+  document.body.dataset.atlasPage = type;
+  document.getElementById('atlas-back').hidden = false;
+  page.hidden = false;
+  page.tabIndex = -1;
+  page.focus();
+  try {
+    if (type === 'events') {
+      const { mountEventDashboard } = await import('./shared/event-dashboard.js');
+      const dashboard = document.createElement('div');
+      page.append(dashboard);
+      mountEventDashboard(dashboard, {
+        catalogSha: catalog?.stale ? null : catalog?.sha,
+        async onBuild({ eventId, mode: eventMode, event }) {
+          const pinned = event.catalogSha ?? event.catalog_sha;
+          const version = pinned ? await accountRequest('/api/cards/' + encodeURIComponent(pinned)) : catalog;
+          if (!version) throw Error('This event’s card catalogue is unavailable.');
+          const { mountEventBuilder } = await import('./shared/event-builder.js');
+          const builder = document.createElement('section');
+          builder.className = 'atlas-panel atlas-event-builder';
+          dashboard.hidden = true;
+          page.append(builder);
+          let matchingDecks = [];
+          try { matchingDecks = readLocalDecks(localStorage).decks.filter(deck => !deck.archivedAt); } catch {}
+          const working = getWorkingDeck(eventMode);
+          matchingDecks.unshift({ name: 'Current casual deck', mode: eventMode, contents: working });
+          mountEventBuilder({ root: builder, eventId, catalog: version, fetcher: atlasFetch, matchingDecks,
+            onPackOpened(pack, actions) {
+              const maximum = event.settings?.pack_count ?? event.settings?.packCount ?? MAX_LIMITED_PACKS;
+              showEventPack(pack, actions, maximum).catch(() => showWarning('The pack was saved. View its cards in the event list.'));
+            },
+            onClose() { builder.remove(); dashboard.hidden = false; },
+          });
+        },
+      });
+      return;
+    }
+    if (path === '/admin/cards') {
+      const { mountCardEditor } = await import('./shared/card-editor.js');
+      await mountCardEditor({ root: page });
+      return;
+    }
+    if (path === '/admin/accounts') {
+      const { mountAdminAccounts } = await import('./shared/admin-accounts.js');
+      await mountAdminAccounts(page);
+      return;
+    }
+    if (type === 'share' || type === 'verify') {
+      const { mountPublicDeck } = await import('./shared/public-deck.js');
+      await mountPublicDeck(page, { path, currentCatalog: catalog, getWorkingDeck, copyDeck: savePublicDeck });
+    }
+  } catch (error) {
+    const message = document.createElement('p');
+    message.setAttribute('role', 'status');
+    message.textContent = error.message;
+    page.append(message);
+  }
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   catalogReady=loadCards();
+  const appMenu = document.getElementById('atlas-menu');
+  const summary = appMenu.querySelector('summary');
+  document.addEventListener('click', event => {
+    if (appMenu.open && (!appMenu.contains(event.target) || event.target.closest('.atlas-menu-links a, .atlas-menu-links button'))) {
+      appMenu.open = false;
+    }
+  });
+  appMenu.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && appMenu.open) {
+      appMenu.open = false;
+      summary.focus();
+    }
+  });
+  catalogReady.then(catalog => {
+    const trigger = document.getElementById('my-decks');
+    if (!catalog) trigger.disabled = true;
+    deckLibrary = mountDeckLibrary({ getWorkingDeck, getGuestWorkingDeck, applyWorkingDeck, button: trigger });
+    setSignoutHandler(deckLibrary);
+    document.addEventListener('atlas-account-change', event => {
+      const nextKey = event.detail?.id ? `${STORAGE_KEY}:account:${event.detail.id}` : STORAGE_KEY;
+      if (!allCards || workingStorageKey === nextKey) return;
+      const previousKey = workingStorageKey;
+      restoreWorkingState(event.detail);
+      if (previousKey !== STORAGE_KEY && !event.detail) {
+        try { localStorage.removeItem(previousKey); } catch {}
+      }
+      restoreDeck(savedDecks[mode]);
+      if (packsActive) switchTab(activeTab);
+      packsController?.restart();
+      renderMode();
+      renderGrid();
+      renderSidebar({ persist: false });
+    });
+    mountAtlasPage(catalog);
+  });
   if(location.hash==='#packs' && document.getElementById('packs-view'))showPacks();
 
   document.querySelectorAll(".nav-tab[data-tab]").forEach(btn => {

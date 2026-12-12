@@ -6,9 +6,9 @@ export const STORAGE_KEY = 'atlas-modes-v1';
 export const identity = card => String(card.path || '').replaceAll('\\', '/').normalize('NFC');
 export const counts = value => Object.fromEntries(Object.entries(value && typeof value === 'object' && !Array.isArray(value) ? value : {})
   .filter(([key, n]) => key && Number.isSafeInteger(n) && n > 0).map(([key, n]) => [key, Math.min(n, 1000000)]));
-export function readState(storage) {
+export function readState(storage, key = STORAGE_KEY) {
   try {
-    const raw = storage.getItem(STORAGE_KEY);
+    const raw = storage.getItem(key);
     if (!raw) return { state: null };
     const state = JSON.parse(raw);
     if (state?.version !== 1 || typeof state.mode !== 'string' || !state.inventory || !state.decks || typeof state.decks !== 'object' || Array.isArray(state.decks)) throw Error('Invalid saved state');

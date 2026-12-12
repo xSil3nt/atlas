@@ -22,9 +22,24 @@
     <button class="nav-tab" data-tab="Resource">Resource Deck</button>
     <a href="#packs" class="nav-tab packs-link" hidden aria-controls="packs-view">Packs</a>
   </nav>
-  <button id="account-toggle" type="button" class="nav-tab" hidden>Sign in</button>
+  <details id="atlas-menu">
+    <summary aria-label="Atlas menu">
+      <svg aria-hidden="true" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5">
+        <path d="M3 5.5h14M3 10h14M3 14.5h14"/>
+      </svg>
+    </summary>
+    <div class="atlas-menu-links">
+      <a id="atlas-back" href="/" hidden>Deckbuilder</a>
+      <button id="my-decks" type="button">My Decks</button>
+      <a href="/events">Events</a>
+      <a id="cards-admin-link" href="/admin/cards" hidden>Card editor</a>
+      <a id="accounts-admin-link" href="/admin/accounts" hidden>Accounts</a>
+      <button id="account-toggle" type="button" hidden>Sign in</button>
+    </div>
+  </details>
 </header>
 
+<main id="atlas-page" hidden></main>
 <div id="layout">
   <div id="browser">
     <section id="packs-view" class="pack-experience" aria-label="Packs" hidden></section>

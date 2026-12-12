@@ -21,8 +21,18 @@ export async function accountsRoute(request, env, url) {
   }
   if (path === '/api/account/export' && request.method === 'GET') {
     const user = await requireUser(request, env);
-    const created = await env.DB.prepare('SELECT created_at FROM users WHERE id = ?').bind(user.id).first();
-    return json({ profile: publicProfile(user), createdAt: created.created_at });
+    const [created, decks, entries] = await env.DB.batch([
+      env.DB.prepare('SELECT created_at FROM users WHERE id = ?').bind(user.id),
+      env.DB.prepare(`SELECT name, mode, revision, contents, casual_pool, catalog_sha FROM decks
+        WHERE owner = ? ORDER BY updated_at DESC LIMIT 100`).bind(user.id),
+      env.DB.prepare(`SELECT events.id, entrants.status, entrants.joined_at, submissions.revision,
+        submissions.lists, submissions.digest FROM entrants JOIN events ON events.id = entrants.event_id
+        LEFT JOIN submissions ON submissions.event_id = events.id AND submissions.user_id = entrants.user_id
+        WHERE entrants.user_id = ? ORDER BY entrants.joined_at DESC LIMIT 100`).bind(user.id),
+    ]);
+    return json({ profile: publicProfile(user), createdAt: created.results[0].created_at,
+      decks: decks.results.map(deck => ({ ...deck, contents: JSON.parse(deck.contents), casual_pool: JSON.parse(deck.casual_pool) })),
+      events: entries.results.map(entry => ({ ...entry, lists: JSON.parse(entry.lists) })) });
   }
   if (path === '/api/account' && request.method === 'DELETE') {
     const user = await requireUser(request, env, { write: true });

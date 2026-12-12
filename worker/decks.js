@@ -231,18 +231,23 @@ export async function decksRoute(request, env, url) {
   const shared = /^\/api\/shared-decks\/([a-f0-9]{64})$/.exec(path);
   if (shared && request.method === 'GET') {
     const row = await env.DB.prepare(`SELECT id, mode, name, description, cover, revision, contents, catalog_sha, updated_at
-      FROM decks WHERE share_token=? AND visibility IN ('unlisted','public')`).bind(shared[1]).first();
+      FROM decks WHERE share_token=? AND visibility IN ('unlisted','public') AND archived_at IS NULL`).bind(shared[1]).first();
     if (!row) throw new HttpError(404, 'Shared deck not found.');
-    return json({ deck: shareView(row) }, 200, { 'Cache-Control': 'public, max-age=60' });
+    return json({ deck: shareView(row) });
   }
   if (!path.startsWith('/api/decks')) return undefined;
   const user = await requireUser(request, env);
   if (path === '/api/decks' && request.method === 'GET') {
     const includeArchived = url.searchParams.get('includeArchived') === '1';
-    const after = url.searchParams.get('after') || '';
-    const rows = await env.DB.prepare(`SELECT * FROM decks WHERE owner=? AND id>? AND (? OR archived_at IS NULL)
-      ORDER BY updated_at DESC, id LIMIT 50`).bind(user.id, after, includeArchived ? 1 : 0).all();
-    return json({ decks: rows.results.map(deckView), after: rows.results.length === 50 ? rows.results.at(-1).id : null });
+    const after = url.searchParams.get('after');
+    const cursor = /^(\d{1,12}):([a-f0-9]{64})$/.exec(after || '');
+    if (after && !cursor) throw new HttpError(400, 'Invalid deck cursor.');
+    const time = cursor ? Number(cursor[1]) : Number.MAX_SAFE_INTEGER;
+    const rows = await env.DB.prepare(`SELECT * FROM decks WHERE owner=? AND (? OR archived_at IS NULL)
+      AND (updated_at < ? OR (updated_at = ? AND id > ?))
+      ORDER BY updated_at DESC, id LIMIT 50`).bind(user.id, includeArchived ? 1 : 0, time, time, cursor?.[2] ?? '').all();
+    const last = rows.results.at(-1);
+    return json({ decks: rows.results.map(deckView), after: rows.results.length === 50 ? `${last.updated_at}:${last.id}` : null });
   }
   if (path === '/api/decks' && request.method === 'POST') {
     await requireUser(request, env, { write: true });
