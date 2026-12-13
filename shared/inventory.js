@@ -1,33 +1,84 @@
-// Only this versioned Atlas key is used; historical pack data is left untouched.
 import { MODE_IDS as MODES } from './modes.js';
+
 export { MODES };
 export const MAX_LIMITED_PACKS = 6;
 export const STORAGE_KEY = 'atlas-modes-v1';
+
 export const identity = card => String(card.path || '').replaceAll('\\', '/').normalize('NFC');
-export const counts = value => Object.fromEntries(Object.entries(value && typeof value === 'object' && !Array.isArray(value) ? value : {})
-  .filter(([key, n]) => key && Number.isSafeInteger(n) && n > 0).map(([key, n]) => [key, Math.min(n, 1000000)]));
-export function readState(storage) {
-  try {
-    const raw = storage.getItem(STORAGE_KEY);
-    if (!raw) return { state: null };
-    const state = JSON.parse(raw);
-    if (state?.version !== 1 || typeof state.mode !== 'string' || !state.inventory || !state.decks || typeof state.decks !== 'object' || Array.isArray(state.decks)) throw Error('Invalid saved state');
-    const decks = Object.fromEntries(MODES.map(mode => [mode, {main: counts(state.decks[mode]?.main), resource: counts(state.decks[mode]?.resource)}]));
-    return { state: { version: 1, mode: MODES.includes(state.mode) ? state.mode : 'normal', inventory: counts(state.inventory), packsOpened: Math.min(MAX_LIMITED_PACKS, Math.max(0, Number.isSafeInteger(state.packsOpened) ? state.packsOpened : Math.ceil(Object.values(counts(state.inventory)).reduce((a, b) => a + b, 0) / 12))), decks } };
-  } catch { return { state: null, failed: true }; }
+
+export function counts(value) {
+  const map = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  return Object.fromEntries(
+    Object.entries(map)
+      .filter(([key, count]) => key && Number.isSafeInteger(count) && count > 0)
+      .map(([key, count]) => [key, Math.min(count, 1_000_000)]),
+  );
 }
-export const availableCopies = (card, inventory) => card.resourceType === 'common' ? Infinity : inventory[identity(card)] || 0;
+
+export function readState(storage, key = STORAGE_KEY) {
+  try {
+    const raw = storage.getItem(key);
+    if (!raw) return { state: null };
+    const saved = JSON.parse(raw);
+    if (
+      saved?.version !== 1
+      || typeof saved.mode !== 'string'
+      || !saved.inventory
+      || !saved.decks
+      || typeof saved.decks !== 'object'
+      || Array.isArray(saved.decks)
+    ) {
+      throw new Error('Invalid saved state');
+    }
+
+    const inventory = counts(saved.inventory);
+    const totalOwned = Object.values(inventory).reduce((sum, n) => sum + n, 0);
+    const rawOpened = Number.isSafeInteger(saved.packsOpened) ? saved.packsOpened : Math.ceil(totalOwned / 12);
+    const packsOpened = Math.min(MAX_LIMITED_PACKS, Math.max(0, rawOpened));
+    const decks = Object.fromEntries(
+      MODES.map(mode => [mode, { main: counts(saved.decks[mode]?.main), resource: counts(saved.decks[mode]?.resource) }]),
+    );
+
+    return {
+      state: {
+        version: 1,
+        mode: MODES.includes(saved.mode) ? saved.mode : 'normal',
+        inventory,
+        packsOpened,
+        decks,
+      },
+    };
+  } catch {
+    return { state: null, failed: true };
+  }
+}
+
+export const availableCopies = (card, inventory) => (
+  card.resourceType === 'common' ? Infinity : inventory[identity(card)] || 0
+);
+
 export function limitDeck(cards, requested, inventory, maxSize, copyLimit) {
-  const result = {}, valid = counts(requested); let remaining = maxSize;
+  const result = {};
+  const valid = counts(requested);
+  let remaining = maxSize;
+
   for (const card of cards) {
     const key = identity(card);
-    const count = Math.min(valid[key] || 0, copyLimit(card), inventory ? availableCopies(card, inventory) : Infinity, remaining);
-    if (count > 0) { result[card.url] = count; remaining -= count; }
+    const owned = inventory ? availableCopies(card, inventory) : Infinity;
+    const count = Math.min(valid[key] || 0, copyLimit(card), owned, remaining);
+    if (count > 0) {
+      result[card.url] = count;
+      remaining -= count;
+    }
   }
   return result;
 }
+
 export function grant(inventory, cards) {
   const next = { ...inventory };
-  for (const card of cards) { const key = identity(card); if (key) next[key] = Math.min((next[key] || 0) + 1, 1000000); }
+  for (const card of cards) {
+    const key = identity(card);
+    if (key) next[key] = Math.min((next[key] || 0) + 1, 1_000_000);
+  }
   return next;
 }
