@@ -1,0 +1,421 @@
+import { makePack } from '../packs/src/pack.js';
+import { buildDoubleElimBracket, downstreamMatchIds, recomputeBracket } from '../shared/bracket.js';
+import { validateTournamentDeck } from '../shared/deck-rules.js';
+import { bodyJson, randomToken, requireUser, session } from './auth.js';
+import { eventArtworkUrl, latestCatalogRecord } from './catalog.js';
+import { HttpError, json } from './http.js';
+
+const MODES = new Set(['normal', 'pack', 'anarchy']);
+const MAX_PLAYERS = 32;
+
+function randomFraction() {
+  return crypto.getRandomValues(new Uint32Array(1))[0] / 0x100000000;
+}
+
+function inventoryFromPacks(packs, openedCount) {
+  const inventory = {};
+  const opened = Array.isArray(packs) ? packs.slice(0, openedCount) : [];
+  for (const pack of opened) {
+    for (const card of pack) {
+      if (card?.path) inventory[card.path] = (inventory[card.path] || 0) + 1;
+    }
+  }
+  return inventory;
+}
+
+function catalogCards(env, catalog, sha) {
+  const decks = Object.values(catalog?.decks || {}).flat().map(card => ({ ...card, resource: false }));
+  const resources = (Array.isArray(catalog?.resources) ? catalog.resources : []).map(card => ({
+    ...card,
+    resource: true,
+    corpse: card.resourceType === 'peculiar' || card.type === 'Peculiar Corpse',
+  }));
+  return [...decks, ...resources].map(card => ({
+    ...card,
+    key: card.path,
+    url: eventArtworkUrl(env, sha, card.path),
+    back: eventArtworkUrl(env, sha, card.resource ? 'resback.png' : 'mainback.png'),
+  }));
+}
+
+async function getLiveCatalog(env) {
+  const record = await latestCatalogRecord(env);
+  if (!record?.catalog) throw new HttpError(503, 'Card catalog is unavailable. Try again later.');
+  try {
+    return { sha: record.sha, catalog: JSON.parse(record.catalog) };
+  } catch {
+    throw new HttpError(503, 'Card catalog is unavailable. Try again later.');
+  }
+}
+
+function parseSignupClosesAt(value, { requireFuture = false } = {}) {
+  if (value === undefined || value === null || value === '') return null;
+  const parsed = typeof value === 'string' && Number.isFinite(Date.parse(value))
+    ? Math.floor(Date.parse(value) / 1000)
+    : value;
+  const now = Math.floor(Date.now() / 1000);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0 || parsed > 4102444800 || (requireFuture && parsed <= now)) {
+    throw new HttpError(400, 'Choose a valid future signup close date.');
+  }
+  return parsed;
+}
+
+function isSignupsClosed(row, now = Math.floor(Date.now() / 1000)) {
+  return Boolean(row.signups_closed) || (row.signup_closes_at != null && row.signup_closes_at <= now);
+}
+
+function presentEvent(row, now = Math.floor(Date.now() / 1000)) {
+  return {
+    id: row.id,
+    title: row.title,
+    mode: row.mode,
+    packCount: row.pack_count,
+    status: row.status,
+    signupsClosed: isSignupsClosed(row, now),
+    manualSignupsClosed: Boolean(row.signups_closed),
+    signupClosesAt: row.signup_closes_at,
+    hostName: row.host_name ?? 'Admin',
+    playerCount: row.player_count ?? undefined,
+    createdAt: row.created_at,
+    startedAt: row.started_at,
+    completedAt: row.completed_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+async function getEventRow(env, eventId) {
+  return env.DB.prepare(`SELECT e.*, u.display_name AS host_name
+    FROM events e JOIN users u ON u.id = e.created_by WHERE e.id = ?`).bind(eventId).first();
+}
+
+async function getPlayerRows(env, eventId) {
+  const result = await env.DB.prepare(`SELECT event_id, user_id, public_name, seed, deck,
+    deck_submitted_at, packs, packs_opened, joined_at
+    FROM event_players WHERE event_id = ? ORDER BY seed ASC, joined_at ASC`).bind(eventId).all();
+  return result.results;
+}
+
+async function getMatchRows(env, eventId) {
+  const result = await env.DB.prepare(`SELECT event_id, match_id, bracket, round, position,
+    player1_id, player2_id, p1_pick, p2_pick, winner_id, status
+    FROM event_matches WHERE event_id = ?`).bind(eventId).all();
+  return result.results;
+}
+
+async function recompactSeeds(env, eventId, orderedUserIds = null) {
+  const ids = orderedUserIds ?? (await getPlayerRows(env, eventId)).map(row => row.user_id);
+  if (!ids.length) return;
+  await env.DB.batch(ids.map((userId, index) => env.DB.prepare(
+    'UPDATE event_players SET seed = ? WHERE event_id = ? AND user_id = ?',
+  ).bind(index + 1, eventId, userId)));
+}
+
+function matchMapFromRows(rows) {
+  return new Map(rows.map(row => [row.match_id, {
+    matchId: row.match_id,
+    bracket: row.bracket,
+    round: row.round,
+    position: row.position,
+    player1Id: row.player1_id,
+    player2Id: row.player2_id,
+    p1Pick: row.p1_pick,
+    p2Pick: row.p2_pick,
+    winnerId: row.winner_id,
+    status: row.status,
+  }]));
+}
+
+async function buildDetailPayload(env, eventId, user) {
+  const eventRow = await getEventRow(env, eventId);
+  if (!eventRow) throw new HttpError(404, 'Tournament not found.');
+  const playerRows = await getPlayerRows(env, eventId);
+  const clock = Math.floor(Date.now() / 1000);
+  const isAdmin = user?.role === 'admin';
+  const viewerRow = user ? playerRows.find(row => row.user_id === user.id) ?? null : null;
+
+  const canSeeDeck = playerRow => {
+    if (!playerRow.deck) return false;
+    if (eventRow.status === 'completed') return true;
+    if (eventRow.status === 'open') return isAdmin || viewerRow?.user_id === playerRow.user_id;
+    // status === 'live'
+    if (eventRow.mode !== 'pack') return true;
+    if (isAdmin || viewerRow?.user_id === playerRow.user_id) return true;
+    return !viewerRow || viewerRow.deck_submitted_at != null;
+  };
+
+  const players = playerRows.map(row => ({
+    userId: row.user_id,
+    name: row.public_name,
+    seed: row.seed,
+    hasDeck: Boolean(row.deck),
+    deckSubmittedAt: row.deck_submitted_at,
+    ...(eventRow.mode === 'pack' ? { packsOpened: row.packs_opened } : {}),
+    deck: canSeeDeck(row) ? JSON.parse(row.deck) : null,
+  }));
+
+  let me = null;
+  if (viewerRow) {
+    const packs = viewerRow.packs ? JSON.parse(viewerRow.packs) : null;
+    me = {
+      userId: viewerRow.user_id,
+      seed: viewerRow.seed,
+      hasDeck: Boolean(viewerRow.deck),
+      deck: viewerRow.deck ? JSON.parse(viewerRow.deck) : null,
+      deckSubmittedAt: viewerRow.deck_submitted_at,
+      locked: eventRow.mode === 'pack' ? Boolean(viewerRow.deck_submitted_at) : eventRow.status !== 'open',
+      packsOpened: viewerRow.packs_opened,
+      packCount: eventRow.pack_count,
+      inventory: packs ? inventoryFromPacks(packs, viewerRow.packs_opened) : {},
+    };
+  }
+
+  const bracketInput = playerRows.map(row => ({ userId: row.user_id, seed: row.seed }));
+  let bracket;
+  if (eventRow.status === 'open') {
+    const preview = buildDoubleElimBracket(bracketInput);
+    bracket = {
+      ...preview,
+      matches: preview.matches.map(match => ({ ...match, isPreview: true })),
+    };
+  } else {
+    const matchRows = await getMatchRows(env, eventId);
+    bracket = recomputeBracket(bracketInput, matchMapFromRows(matchRows));
+  }
+
+  return {
+    event: presentEvent({ ...eventRow, player_count: playerRows.length }, clock),
+    players,
+    me,
+    matches: bracket.matches,
+    placements: bracket.placements,
+    championId: bracket.championId,
+  };
+}
+
+async function persistBracket(env, eventId, bracket) {
+  const statements = [
+    env.DB.prepare(`UPDATE events SET
+      status = ?,
+      completed_at = CASE WHEN ? = 'completed' THEN COALESCE(completed_at, unixepoch()) ELSE NULL END,
+      updated_at = unixepoch()
+      WHERE id = ?`).bind(
+      bracket.completed ? 'completed' : 'live',
+      bracket.completed ? 'completed' : 'live',
+      eventId,
+    ),
+    ...bracket.matches.map(match => env.DB.prepare(`UPDATE event_matches
+      SET player1_id = ?, player2_id = ?, p1_pick = ?, p2_pick = ?, winner_id = ?, status = ?, updated_at = unixepoch()
+      WHERE event_id = ? AND match_id = ?`).bind(
+      match.player1Id, match.player2Id, match.p1Pick, match.p2Pick, match.winnerId, match.status,
+      eventId, match.matchId,
+    )),
+  ];
+  await env.DB.batch(statements);
+}
+
+async function listEvents(env) {
+  const rows = await env.DB.prepare(`SELECT e.*, u.display_name AS host_name,
+      (SELECT COUNT(*) FROM event_players p WHERE p.event_id = e.id) AS player_count
+    FROM events e
+    JOIN users u ON u.id = e.created_by
+    ORDER BY CASE e.status WHEN 'live' THEN 0 WHEN 'open' THEN 1 ELSE 2 END, e.created_at DESC
+    LIMIT 50`).all();
+  const clock = Math.floor(Date.now() / 1000);
+  return json({ events: rows.results.map(row => presentEvent(row, clock)) });
+}
+
+async function createEvent(request, env) {
+  const admin = await requireUser(request, env, { admin: true, write: true });
+  const body = await bodyJson(request);
+  const title = typeof body.title === 'string' ? body.title.trim() : '';
+  const mode = body.mode;
+  const packCount = mode === 'pack' ? (body.packCount ?? 6) : 6;
+  if (!title || title.length > 80 || !MODES.has(mode) || !Number.isInteger(packCount) || packCount < 1 || packCount > 12) {
+    throw new HttpError(400, 'Enter a valid title, mode, and pack count (1-12).');
+  }
+  const signupClosesAt = parseSignupClosesAt(body.signupClosesAt, { requireFuture: true });
+  const id = randomToken();
+  await env.DB.prepare(`INSERT INTO events(id, title, mode, pack_count, signup_closes_at, created_by)
+    VALUES (?, ?, ?, ?, ?, ?)`).bind(id, title, mode, packCount, signupClosesAt, admin.id).run();
+  const detail = await buildDetailPayload(env, id, admin);
+  return json(detail, 201);
+}
+
+async function deleteEvent(request, env, eventId) {
+  await requireUser(request, env, { admin: true, write: true });
+  const result = await env.DB.prepare('DELETE FROM events WHERE id = ?').bind(eventId).run();
+  if (result.meta.changes !== 1) throw new HttpError(404, 'Tournament not found.');
+  return json({ deleted: true });
+}
+
+async function joinEvent(request, env, eventId) {
+  const user = await requireUser(request, env, { write: true });
+  const body = request.headers.get('Content-Type')?.split(';')[0] === 'application/json' ? await bodyJson(request, 32000) : {};
+  const eventRow = await getEventRow(env, eventId);
+  if (!eventRow) throw new HttpError(404, 'Tournament not found.');
+  if (eventRow.status !== 'open') throw new HttpError(409, 'Tournament has already started.');
+  if (isSignupsClosed(eventRow)) throw new HttpError(409, 'Signups are closed.');
+
+  let deckJson = null;
+  let deckSubmittedAt = null;
+  if (body.deck !== undefined) {
+    if (eventRow.mode === 'pack') throw new HttpError(409, 'Limited packs unlock once the tournament starts.');
+    if (!body.deck || typeof body.deck !== 'object') throw new HttpError(400, 'Include both main and resource deck sections.');
+    const { catalog } = await getLiveCatalog(env);
+    const checked = validateTournamentDeck({
+      mode: eventRow.mode, main: body.deck.main, resource: body.deck.resource, catalog,
+    });
+    if (!checked.valid) {
+      return json({ error: 'Deck does not meet format rules.', errors: checked.errors }, 422);
+    }
+    deckJson = JSON.stringify(checked.deck);
+    deckSubmittedAt = Math.floor(Date.now() / 1000);
+  }
+
+  const existing = await env.DB.prepare('SELECT user_id FROM event_players WHERE event_id = ? AND user_id = ?')
+    .bind(eventId, user.id).first();
+  if (existing) {
+    if (deckJson) {
+      await env.DB.prepare('UPDATE event_players SET deck = ?, deck_submitted_at = ? WHERE event_id = ? AND user_id = ?')
+        .bind(deckJson, deckSubmittedAt, eventId, user.id).run();
+    }
+    return json(await buildDetailPayload(env, eventId, user));
+  }
+
+  const inserted = await env.DB.prepare(`INSERT INTO event_players(event_id, user_id, public_name, seed, deck, deck_submitted_at)
+    SELECT e.id, ?, u.display_name,
+      COALESCE((SELECT MAX(seed) FROM event_players WHERE event_id = e.id), 0) + 1,
+      ?, ?
+    FROM events e JOIN users u ON u.id = ?
+    WHERE e.id = ? AND e.status = 'open' AND e.signups_closed = 0
+      AND (e.signup_closes_at IS NULL OR e.signup_closes_at > unixepoch())
+      AND (SELECT COUNT(*) FROM event_players WHERE event_id = e.id) < ?
+    ON CONFLICT(event_id, user_id) DO NOTHING
+    RETURNING user_id`)
+    .bind(user.id, deckJson, deckSubmittedAt, user.id, eventId, MAX_PLAYERS).first();
+
+  if (!inserted) {
+    const again = await env.DB.prepare('SELECT user_id FROM event_players WHERE event_id = ? AND user_id = ?')
+      .bind(eventId, user.id).first();
+    if (!again) throw new HttpError(409, 'Signups are closed or the tournament is full.');
+  }
+
+  return json(await buildDetailPayload(env, eventId, user), inserted ? 201 : 200);
+}
+
+async function leaveEvent(request, env, eventId) {
+  const user = await requireUser(request, env, { write: true });
+  const eventRow = await getEventRow(env, eventId);
+  if (!eventRow) throw new HttpError(404, 'Tournament not found.');
+  if (eventRow.status !== 'open') throw new HttpError(409, 'Cannot leave after the tournament has started.');
+  await env.DB.prepare('DELETE FROM event_players WHERE event_id = ? AND user_id = ?').bind(eventId, user.id).run();
+  await recompactSeeds(env, eventId);
+  return json(await buildDetailPayload(env, eventId, user));
+}
+
+async function updateEvent(request, env, eventId) {
+  const admin = await requireUser(request, env, { admin: true, write: true });
+  const body = await bodyJson(request);
+  const eventRow = await getEventRow(env, eventId);
+  if (!eventRow) throw new HttpError(404, 'Tournament not found.');
+  if (eventRow.status !== 'open') throw new HttpError(409, 'Tournament setup can only be edited before starting.');
+
+  if (typeof body.signupsClosed === 'boolean') {
+    if (body.signupsClosed) {
+      await env.DB.prepare(`UPDATE events SET signups_closed = 1, updated_at = unixepoch()
+        WHERE id = ? AND status = 'open'`).bind(eventId).run();
+    } else {
+      await env.DB.prepare(`UPDATE events SET signups_closed = 0,
+        signup_closes_at = CASE WHEN signup_closes_at IS NOT NULL AND signup_closes_at <= unixepoch() THEN NULL ELSE signup_closes_at END,
+        updated_at = unixepoch()
+        WHERE id = ? AND status = 'open'`).bind(eventId).run();
+    }
+  }
+
+  if (Object.hasOwn(body, 'signupClosesAt')) {
+    const closesAt = parseSignupClosesAt(body.signupClosesAt, { requireFuture: body.signupClosesAt != null });
+    await env.DB.prepare(`UPDATE events SET signup_closes_at = ?, updated_at = unixepoch()
+      WHERE id = ? AND status = 'open'`).bind(closesAt, eventId).run();
+  }
+
+  if (typeof body.removeUserId === 'string') {
+    const target = await env.DB.prepare('SELECT user_id FROM event_players WHERE event_id = ? AND user_id = ?')
+      .bind(eventId, body.removeUserId).first();
+    if (!target) throw new HttpError(404, 'Player not found in this tournament.');
+    await env.DB.prepare('DELETE FROM event_players WHERE event_id = ? AND user_id = ?')
+      .bind(eventId, body.removeUserId).run();
+    await recompactSeeds(env, eventId);
+  }
+
+  if (body.shuffle === true) {
+    const ids = (await getPlayerRows(env, eventId)).map(row => row.user_id);
+    for (let i = ids.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(randomFraction() * (i + 1));
+      [ids[i], ids[j]] = [ids[j], ids[i]];
+    }
+    await recompactSeeds(env, eventId, ids);
+  }
+
+  if (Array.isArray(body.seeds)) {
+    const current = (await getPlayerRows(env, eventId)).map(row => row.user_id);
+    const currentSet = new Set(current);
+    const nextSet = new Set(body.seeds);
+    if (body.seeds.length !== current.length || nextSet.size !== currentSet.size
+        || body.seeds.some(id => !currentSet.has(id))) {
+      throw new HttpError(400, 'Seed order must include every signed-up player exactly once.');
+    }
+    await recompactSeeds(env, eventId, body.seeds);
+  }
+
+  return json(await buildDetailPayload(env, eventId, admin));
+}
+
+async function startEvent(request, env, eventId) {
+  const admin = await requireUser(request, env, { admin: true, write: true });
+  const eventRow = await getEventRow(env, eventId);
+  if (!eventRow) throw new HttpError(404, 'Tournament not found.');
+  if (eventRow.status !== 'open') throw new HttpError(409, 'This tournament has already started.');
+  const playerRows = await getPlayerRows(env, eventId);
+  if (playerRows.length < 2) throw new HttpError(409, 'At least 2 players are needed to start.');
+
+  const bracket = buildDoubleElimBracket(playerRows.map(row => ({ userId: row.user_id, seed: row.seed })));
+  const writes = await env.DB.batch([
+    env.DB.prepare(`UPDATE events SET status = 'live', signups_closed = 1,
+      started_at = unixepoch(), updated_at = unixepoch()
+      WHERE id = ? AND status = 'open'`).bind(eventId),
+    env.DB.prepare('DELETE FROM event_matches WHERE event_id = ?').bind(eventId),
+    ...bracket.matches.map(match => env.DB.prepare(`INSERT INTO event_matches(
+        event_id, match_id, bracket, round, position, player1_id, player2_id, p1_pick, p2_pick, winner_id, status
+      )
+      SELECT ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?
+      WHERE EXISTS (SELECT 1 FROM events WHERE id = ? AND status = 'live')`)
+      .bind(eventId, match.matchId, match.bracket, match.round, match.position,
+        match.player1Id, match.player2Id, match.winnerId, match.status, eventId)),
+  ]);
+  if (writes[0].meta.changes !== 1) throw new HttpError(409, 'This tournament has already started.');
+  return json(await buildDetailPayload(env, eventId, admin));
+}
+
+export async function eventsRoute(request, env, url) {
+  const path = url.pathname;
+  if (path === '/api/events') {
+    if (request.method === 'GET') return listEvents(env);
+    if (request.method === 'POST') return createEvent(request, env);
+    throw new HttpError(405, 'Use GET or POST.');
+  }
+
+  const eventRoute = /^\/api\/events\/([a-f0-9]{64})(?:\/(join|leave|start))?$/.exec(path);
+  if (!eventRoute) return undefined;
+  const [, eventId, action] = eventRoute;
+
+  if (!action) {
+    if (request.method === 'GET') return json(await buildDetailPayload(env, eventId, await session(request, env)));
+    if (request.method === 'PATCH') return updateEvent(request, env, eventId);
+    if (request.method === 'DELETE') return deleteEvent(request, env, eventId);
+    throw new HttpError(405, 'Method not allowed.');
+  }
+  if (action === 'join' && request.method === 'POST') return joinEvent(request, env, eventId);
+  if (action === 'leave' && request.method === 'POST') return leaveEvent(request, env, eventId);
+  if (action === 'start' && request.method === 'POST') return startEvent(request, env, eventId);
+  throw new HttpError(405, 'Method not allowed.');
+}
