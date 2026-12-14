@@ -1,0 +1,204 @@
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+[hidden] { display: none !important; }
+
+body > header {
+  padding-inline: clamp(.85rem, 2vw, 1.5rem);
+  gap: clamp(.65rem, 2.2vw, 1.85rem);
+  background: var(--surface);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+.header-brand {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+  text-decoration: none;
+  color: var(--text);
+}
+
+.header-brand h1 {
+  font: 700 1.08rem "Outfit", system-ui, sans-serif;
+  letter-spacing: -.015em;
+  color: var(--text);
+  line-height: 1.15;
+}
+
+.atlas-sections {
+  display: flex;
+  align-self: stretch;
+  gap: clamp(.35rem, 2vw, 1.5rem);
+  min-width: 0;
+}
+
+.atlas-sections a {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 42px;
+  padding: 0 .35rem;
+  border: 0;
+  border-block: 2px solid transparent;
+  color: var(--muted);
+  background: transparent;
+  font: 500 .84rem "Inter", system-ui, sans-serif;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--transition), border-color var(--transition);
+}
+
+.atlas-sections a:hover { color: var(--text); }
+
+.atlas-sections [aria-current="page"] {
+  color: var(--text);
+  font-weight: 600;
+  border-bottom-color: var(--accent-hover);
+}
+
+.atlas-identity {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  margin-inline-start: auto;
+  min-width: 0;
+}
+
+.atlas-identity #atlas-menu { margin: 0; }
+
+#atlas-menu {
+  position: relative;
+  flex: none;
+  z-index: 66;
+}
+
+body > header:has(#atlas-menu[open]) { z-index: 95; }
+
+#atlas-menu summary { list-style: none; }
+#atlas-menu summary::-webkit-details-marker { display: none; }
+
+#account-toggle,
+.atlas-identity #atlas-menu summary {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  width: auto;
+  min-height: 36px;
+  padding: .3rem .65rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  background: var(--surface2);
+  font: 500 .8rem "Inter", system-ui, sans-serif;
+  cursor: pointer;
+  transition: background var(--transition), border-color var(--transition), color var(--transition);
+}
+
+#account-toggle[data-signed-in="false"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+#account-toggle[data-signed-in="false"]:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+#account-toggle:hover,
+.atlas-identity #atlas-menu summary:hover,
+#atlas-menu[open] summary {
+  background: var(--surface2);
+  border-color: var(--accent-border);
+}
+
+#atlas-menu[data-active="true"] summary {
+  border-color: var(--accent-hover);
+  background: var(--accent-dim);
+}
+
+.atlas-identity #atlas-menu summary::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin-top: -2px;
+  border: solid currentColor;
+  border-width: 0 1.4px 1.4px 0;
+  transform: rotate(45deg);
+  opacity: .75;
+}
+
+.atlas-menu-links {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  width: 11rem;
+  padding: 5px;
+  background: var(--surface-solid);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-card);
+}
+
+.atlas-menu-links a {
+  display: block;
+  width: 100%;
+  padding: 9px 11px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  background: transparent;
+  font: inherit;
+  font-size: .83rem;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.atlas-menu-links a:hover { background: var(--surface2); }
+.atlas-menu-links [aria-current="page"] { background: var(--accent-dim); color: var(--accent-hover); font-weight: 600; }
+
+.account-avatar-slot {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--accent-dim);
+  color: var(--accent-hover);
+  overflow: hidden;
+  flex: none;
+}
+
+.account-avatar-slot img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.account-avatar-initial {
+  font-size: .72rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.account-toggle-label {
+  max-width: 9.5rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
