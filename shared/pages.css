@@ -202,3 +202,245 @@ body > header:has(#atlas-menu[open]) { z-index: 95; }
   white-space: nowrap;
 }
 
+#atlas-page {
+  align-self: stretch;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: clamp(1rem, 3.5vw, 2.5rem);
+}
+
+.atlas-panel {
+  width: min(100%, 72rem);
+  margin-inline: auto;
+}
+
+.atlas-panel h1,
+.atlas-panel h2,
+.atlas-panel h3,
+.atlas-dialog h2 {
+  font-family: "Outfit", system-ui, sans-serif;
+  font-weight: 600;
+  letter-spacing: -.015em;
+}
+
+.atlas-panel > h2 {
+  font-size: clamp(1.55rem, 3.6vw, 2.1rem);
+  line-height: 1.15;
+  margin-bottom: 1rem;
+}
+
+.atlas-panel h3 {
+  font-size: 1.08rem;
+  margin-block: 1rem .45rem;
+}
+
+:where(.atlas-panel, .atlas-dialog) a { color: var(--accent-hover); }
+:where(.atlas-panel, .atlas-dialog) p { color: var(--muted); }
+
+:where(.atlas-panel, .atlas-dialog) :is(button, input, select, textarea) {
+  min-height: 36px;
+  max-width: 100%;
+  padding: .42rem .68rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-solid);
+  color: var(--text);
+  font: inherit;
+  color-scheme: dark;
+  transition: border-color var(--transition), background var(--transition), color var(--transition);
+}
+
+:where(.atlas-dialog, .atlas-panel) button { cursor: pointer; }
+:where(.atlas-dialog, .atlas-panel) button:where(:hover:not(:disabled)) {
+  background: var(--surface2);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+:where(.atlas-dialog, .atlas-panel) button:where(:disabled) { opacity: .48; cursor: default; }
+
+:where(.atlas-panel) :where(input[type="checkbox"], input[type="radio"]) { min-height: auto; }
+.atlas-panel fieldset {
+  min-width: 0;
+  margin-block: .8rem;
+  padding: .8rem .95rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+:where(.atlas-panel) label { color: var(--muted); }
+.atlas-panel table { width: 100%; border-collapse: collapse; text-align: left; }
+.atlas-panel :is(th, td) { padding: .55rem .65rem; border-bottom: 1px solid var(--border); }
+.atlas-panel th { color: var(--muted); font-weight: 500; font-size: .8rem; }
+.atlas-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-block: .55rem; }
+
+.atlas-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 1rem 1.1rem;
+}
+
+.atlas-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  padding: .12rem .45rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  font-size: .72rem;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.atlas-pill[data-tone="accent"] {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-hover);
+}
+
+.atlas-pill[data-tone="success"] {
+  background: rgba(52, 211, 153, 0.1);
+  border-color: rgba(52, 211, 153, 0.3);
+  color: var(--success);
+}
+
+.atlas-pill[data-tone="warning"] {
+  background: rgba(251, 191, 36, 0.1);
+  border-color: rgba(251, 191, 36, 0.32);
+  color: var(--warning);
+}
+
+.atlas-pill[data-tone="danger"] {
+  background: rgba(248, 113, 113, 0.1);
+  border-color: rgba(248, 113, 113, 0.32);
+  color: var(--danger);
+}
+
+:is(.atlas-dialog, .atlas-panel, .sidebar-btn-row) .atlas-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+:is(.atlas-dialog, .atlas-panel, .sidebar-btn-row) .atlas-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: #fff;
+}
+
+:is(.atlas-dialog, .atlas-panel) .atlas-ghost {
+  background: transparent;
+  border-color: var(--border);
+  color: var(--muted);
+}
+
+:is(.atlas-dialog, .atlas-panel) .atlas-ghost:hover:not(:disabled) {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+:is(.atlas-dialog, .atlas-panel) .atlas-danger {
+  background: rgba(248, 113, 113, 0.16);
+  border-color: rgba(248, 113, 113, 0.45);
+  color: var(--danger);
+  font-weight: 600;
+}
+
+:is(.atlas-dialog, .atlas-panel) .atlas-danger:hover:not(:disabled) {
+  background: rgba(248, 113, 113, 0.26);
+  border-color: var(--danger);
+}
+
+:is(.atlas-dialog, .atlas-panel) .atlas-danger-ghost {
+  background: transparent;
+  border-color: rgba(248, 113, 113, 0.28);
+  color: var(--danger);
+}
+
+:is(.atlas-dialog, .atlas-panel) .atlas-danger-ghost:hover:not(:disabled) {
+  background: rgba(248, 113, 113, 0.1);
+  border-color: var(--danger);
+}
+
+.atlas-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  min-height: 28px;
+  padding: .2rem .55rem;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  font-size: .74rem;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.atlas-chip:hover:not(:disabled),
+.atlas-chip[aria-pressed="true"] {
+  border-color: var(--accent-hover);
+  background: var(--accent-dim);
+  color: var(--text);
+}
+
+.atlas-segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.atlas-segmented button {
+  min-height: 30px;
+  padding: .25rem .65rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: .78rem;
+  font-weight: 500;
+}
+
+.atlas-segmented button:hover:not(:disabled) {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.atlas-segmented button[aria-pressed="true"] {
+  background: var(--surface2);
+  border-color: var(--accent-border);
+  color: var(--accent-hover);
+  font-weight: 600;
+}
+
+.atlas-empty-state {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: .55rem;
+  padding: 3rem 1.25rem;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.atlas-empty-state strong {
+  font-family: "Outfit", system-ui, sans-serif;
+  font-size: 1.02rem;
+  color: var(--text);
+}
+
+.atlas-empty-state p {
+  max-width: 24rem;
+  font-size: .84rem;
+  line-height: 1.5;
+}
+
