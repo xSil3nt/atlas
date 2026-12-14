@@ -396,6 +396,100 @@ async function startEvent(request, env, eventId) {
   return json(await buildDetailPayload(env, eventId, admin));
 }
 
+async function openTournamentPack(request, env, eventId) {
+  const user = await requireUser(request, env, { write: true });
+  const eventRow = await getEventRow(env, eventId);
+  if (!eventRow) throw new HttpError(404, 'Tournament not found.');
+  if (eventRow.mode !== 'pack' || eventRow.status !== 'live') {
+    throw new HttpError(409, 'Tournament packs can only be opened while a Limited tournament is live.');
+  }
+  let player = await env.DB.prepare('SELECT packs, packs_opened, deck_submitted_at FROM event_players WHERE event_id = ? AND user_id = ?')
+    .bind(eventId, user.id).first();
+  if (!player) throw new HttpError(403, 'Join this tournament before opening packs.');
+  if (player.deck_submitted_at != null) throw new HttpError(409, 'Your Limited deck is already locked.');
+
+  if (!player.packs) {
+    const { sha, catalog } = await getLiveCatalog(env);
+    const cards = catalogCards(env, catalog, sha);
+    const rolled = Array.from({ length: eventRow.pack_count }, () => makePack(cards, randomFraction));
+    await env.DB.prepare(`UPDATE event_players SET packs = ?
+      WHERE event_id = ? AND user_id = ? AND packs IS NULL`)
+      .bind(JSON.stringify(rolled), eventId, user.id).run();
+    player = await env.DB.prepare('SELECT packs, packs_opened, deck_submitted_at FROM event_players WHERE event_id = ? AND user_id = ?')
+      .bind(eventId, user.id).first();
+  }
+
+  const packs = JSON.parse(player.packs);
+  const index = player.packs_opened;
+  if (index >= eventRow.pack_count || index >= packs.length) {
+    throw new HttpError(409, 'All tournament packs have been opened.');
+  }
+
+  const updated = await env.DB.prepare(`UPDATE event_players SET packs_opened = packs_opened + 1
+    WHERE event_id = ? AND user_id = ? AND packs_opened = ? AND deck_submitted_at IS NULL
+      AND EXISTS (SELECT 1 FROM events WHERE id = ? AND status = 'live')
+    RETURNING packs_opened`).bind(eventId, user.id, index, eventId).first();
+  if (!updated) throw new HttpError(409, 'Could not open pack. Refresh and try again.');
+
+  return json({
+    pack: packs[index],
+    index,
+    packsOpened: updated.packs_opened,
+    packCount: eventRow.pack_count,
+    inventory: inventoryFromPacks(packs, updated.packs_opened),
+  });
+}
+
+async function submitDeck(request, env, eventId) {
+  const user = await requireUser(request, env, { write: true });
+  const body = await bodyJson(request, 32000);
+  if (!body.deck || typeof body.deck !== 'object' || Array.isArray(body.deck)) {
+    throw new HttpError(400, 'Include both main and resource deck sections.');
+  }
+
+  const eventRow = await getEventRow(env, eventId);
+  if (!eventRow) throw new HttpError(404, 'Tournament not found.');
+
+  const player = await env.DB.prepare('SELECT packs, packs_opened, deck_submitted_at FROM event_players WHERE event_id = ? AND user_id = ?')
+    .bind(eventId, user.id).first();
+  if (!player) throw new HttpError(403, 'Join this tournament before submitting a deck.');
+
+  if (eventRow.mode === 'pack') {
+    if (eventRow.status !== 'live') throw new HttpError(409, 'Limited decks can only be submitted once the tournament starts.');
+    if (player.deck_submitted_at != null) throw new HttpError(409, 'Your Limited deck is already locked.');
+  } else if (eventRow.status !== 'open') {
+    throw new HttpError(409, 'Decks locked when the tournament started.');
+  }
+
+  const { catalog } = await getLiveCatalog(env);
+  const inventory = eventRow.mode === 'pack'
+    ? (player.packs ? inventoryFromPacks(JSON.parse(player.packs), player.packs_opened) : {})
+    : undefined;
+
+  const checked = validateTournamentDeck({
+    mode: eventRow.mode,
+    main: body.deck.main,
+    resource: body.deck.resource,
+    catalog,
+    inventory,
+  });
+  if (!checked.valid) {
+    return json({ error: 'Deck does not meet format rules.', errors: checked.errors }, 422);
+  }
+
+  const saved = await env.DB.prepare(`UPDATE event_players SET deck = ?, deck_submitted_at = unixepoch()
+    WHERE event_id = ? AND user_id = ?
+      AND (? <> 'pack' OR deck_submitted_at IS NULL)
+      AND EXISTS (SELECT 1 FROM events WHERE id = ? AND status = ?)
+    RETURNING deck_submitted_at`).bind(
+    JSON.stringify(checked.deck), eventId, user.id, eventRow.mode,
+    eventId, eventRow.mode === 'pack' ? 'live' : 'open',
+  ).first();
+  if (!saved) throw new HttpError(409, 'Deck submissions are closed.');
+
+  return json({ deck: checked.deck, locked: eventRow.mode === 'pack' });
+}
+
 export async function eventsRoute(request, env, url) {
   const path = url.pathname;
   if (path === '/api/events') {
@@ -404,7 +498,13 @@ export async function eventsRoute(request, env, url) {
     throw new HttpError(405, 'Use GET or POST.');
   }
 
-  const eventRoute = /^\/api\/events\/([a-f0-9]{64})(?:\/(join|leave|start))?$/.exec(path);
+  const packRoute = /^\/api\/events\/([a-f0-9]{64})\/packs\/open$/.exec(path);
+  if (packRoute) {
+    if (request.method !== 'POST') throw new HttpError(405, 'Use POST to open a tournament pack.');
+    return openTournamentPack(request, env, packRoute[1]);
+  }
+
+  const eventRoute = /^\/api\/events\/([a-f0-9]{64})(?:\/(join|leave|start|deck))?$/.exec(path);
   if (!eventRoute) return undefined;
   const [, eventId, action] = eventRoute;
 
@@ -417,5 +517,6 @@ export async function eventsRoute(request, env, url) {
   if (action === 'join' && request.method === 'POST') return joinEvent(request, env, eventId);
   if (action === 'leave' && request.method === 'POST') return leaveEvent(request, env, eventId);
   if (action === 'start' && request.method === 'POST') return startEvent(request, env, eventId);
+  if (action === 'deck' && request.method === 'PUT') return submitDeck(request, env, eventId);
   throw new HttpError(405, 'Method not allowed.');
 }
