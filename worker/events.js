@@ -490,12 +490,123 @@ async function submitDeck(request, env, eventId) {
   return json({ deck: checked.deck, locked: eventRow.mode === 'pack' });
 }
 
+async function reportMatch(request, env, eventId, matchId) {
+  const user = await requireUser(request, env, { write: true });
+  const body = await bodyJson(request);
+  const eventRow = await getEventRow(env, eventId);
+  if (!eventRow) throw new HttpError(404, 'Tournament not found.');
+  if (eventRow.status !== 'live') throw new HttpError(409, 'Matches can only be reported while the tournament is live.');
+
+  const playerRows = await getPlayerRows(env, eventId);
+  const matchRows = await getMatchRows(env, eventId);
+  const matchMap = matchMapFromRows(matchRows);
+  const match = matchMap.get(matchId);
+  if (!match) throw new HttpError(404, 'Match not found.');
+  if (!['ready', 'disputed'].includes(match.status)) {
+    throw new HttpError(409, 'This match cannot be reported right now.');
+  }
+  if (user.id !== match.player1Id && user.id !== match.player2Id) {
+    throw new HttpError(403, 'Only a player in this match can report its winner.');
+  }
+  if (body.winnerId !== match.player1Id && body.winnerId !== match.player2Id) {
+    throw new HttpError(400, 'Choose one of the players in this match as the winner.');
+  }
+
+  if (eventRow.mode === 'pack') {
+    const p1 = playerRows.find(row => row.user_id === match.player1Id);
+    const p2 = playerRows.find(row => row.user_id === match.player2Id);
+    if (!p1?.deck_submitted_at || !p2?.deck_submitted_at) {
+      throw new HttpError(409, 'Both players must submit their deck before reporting.');
+    }
+  }
+
+  if (user.id === match.player1Id) match.p1Pick = body.winnerId;
+  else match.p2Pick = body.winnerId;
+
+  const bracket = recomputeBracket(playerRows.map(row => ({ userId: row.user_id, seed: row.seed })), matchMap);
+  await persistBracket(env, eventId, bracket);
+  return json(await buildDetailPayload(env, eventId, user));
+}
+
+async function resolveMatch(request, env, eventId, matchId) {
+  const admin = await requireUser(request, env, { admin: true, write: true });
+  const body = await bodyJson(request);
+  const eventRow = await getEventRow(env, eventId);
+  if (!eventRow) throw new HttpError(404, 'Tournament not found.');
+  if (!['live', 'completed'].includes(eventRow.status)) {
+    throw new HttpError(409, 'Matches can only be resolved after the tournament starts.');
+  }
+
+  const playerRows = await getPlayerRows(env, eventId);
+  const matchRows = await getMatchRows(env, eventId);
+  const matchMap = matchMapFromRows(matchRows);
+  const bracketInput = playerRows.map(row => ({ userId: row.user_id, seed: row.seed }));
+  const current = recomputeBracket(bracketInput, matchMap);
+
+  const target = current.matches.find(match => match.matchId === matchId);
+  if (!target) throw new HttpError(404, 'Match not found.');
+  if (!target.player1Id || !target.player2Id) {
+    throw new HttpError(409, 'Both players must be seated before choosing a winner.');
+  }
+
+  const winnerId = body.winnerId === null ? null : body.winnerId;
+  if (winnerId !== null && winnerId !== target.player1Id && winnerId !== target.player2Id) {
+    throw new HttpError(400, 'Choose a valid winner or clear the match.');
+  }
+
+  const downstream = downstreamMatchIds(current.matches, matchId);
+  let affectedCount = 0;
+  for (const id of downstream) {
+    const m = matchMap.get(id);
+    if (m && m.status !== 'bye' && (m.winnerId != null || m.p1Pick != null || m.p2Pick != null)) {
+      affectedCount += 1;
+    }
+  }
+
+  if (winnerId !== target.winnerId && affectedCount > 0 && body.confirmReset !== true) {
+    return json({
+      error: 'Changing this match will reset downstream match results.',
+      requiresConfirm: true,
+      affectedCount,
+    }, 409);
+  }
+
+  const editable = matchMap.get(matchId);
+  editable.winnerId = winnerId;
+  editable.p1Pick = null;
+  editable.p2Pick = null;
+
+  if (winnerId !== target.winnerId) {
+    for (const id of downstream) {
+      const m = matchMap.get(id);
+      if (m) {
+        m.winnerId = null;
+        m.p1Pick = null;
+        m.p2Pick = null;
+      }
+    }
+  }
+
+  const nextBracket = recomputeBracket(bracketInput, matchMap);
+  await persistBracket(env, eventId, nextBracket);
+  return json(await buildDetailPayload(env, eventId, admin));
+}
+
 export async function eventsRoute(request, env, url) {
   const path = url.pathname;
   if (path === '/api/events') {
     if (request.method === 'GET') return listEvents(env);
     if (request.method === 'POST') return createEvent(request, env);
     throw new HttpError(405, 'Use GET or POST.');
+  }
+
+  const matchRoute = /^\/api\/events\/([a-f0-9]{64})\/matches\/([A-Za-z0-9-]+)\/(report|resolve)$/.exec(path);
+  if (matchRoute) {
+    if (request.method !== 'POST') throw new HttpError(405, 'Use POST for match actions.');
+    const [, eventId, matchId, action] = matchRoute;
+    return action === 'resolve'
+      ? resolveMatch(request, env, eventId, matchId)
+      : reportMatch(request, env, eventId, matchId);
   }
 
   const packRoute = /^\/api\/events\/([a-f0-9]{64})\/packs\/open$/.exec(path);
