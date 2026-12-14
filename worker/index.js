@@ -1,0 +1,70 @@
+import { legacyMode } from '../shared/modes.js';
+import { cards, historicalCards, liveEditingEnabled } from './catalog.js';
+import { uploadAtlas } from './upload.js';
+import { HttpError, json } from './http.js';
+import { authRoute, clientAddress, rateLimit } from './auth.js';
+import { accountsRoute } from './accounts.js';
+import { decksRoute, loadSharedDeck } from './decks.js';
+import { eventsRoute } from './events.js';
+import { deckPreview } from './deck-preview.js';
+import { cardEditorRoute } from './card-editor.js';
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const path = url.pathname;
+    try {
+      if (path === '/api' || path.startsWith('/api/')) {
+        if (env.APP_ORIGIN && url.origin !== env.APP_ORIGIN) throw new HttpError(404, 'Not found.');
+        if (env.ATLAS_REHEARSAL === '1') {
+          if (!/^https:\/\/atlas-v2-sandbox\.[a-z0-9-]+\.workers\.dev$|^http:\/\/127\.0\.0\.1:\d+$/.test(env.APP_ORIGIN)) {
+            throw new HttpError(503, 'Sandbox origin is misconfigured.');
+          }
+          if (path.startsWith('/api/admin/cards') && !liveEditingEnabled(env)) {
+            throw new HttpError(503, 'Live card editing is disabled on this staging worker.');
+          }
+        }
+        if (env.ATLAS_PAUSE_WRITES === '1' && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method) && path !== '/api/logout') {
+          throw new HttpError(503, 'Atlas is temporarily accepting reads only.', { 'Retry-After': '120' });
+        }
+        if (path === '/api/cards') {
+          if (request.method !== 'GET') throw new HttpError(405, 'Use GET to load cards.');
+          return await cards(request, env);
+        }
+        const revision = /^\/api\/cards\/([a-f0-9]{40})$/.exec(path);
+        if (revision && request.method === 'GET') return await historicalCards(request, env, revision[1]);
+        if (path === '/api/atlas-upload') {
+          if (request.method === 'POST') {
+            if (request.headers.get('Origin') !== env.APP_ORIGIN) throw new HttpError(403, 'Open Atlas to upload a sheet.');
+            await rateLimit(env, 'upload:' + clientAddress(request), 10);
+          }
+          return await uploadAtlas(request, env);
+        }
+        return await authRoute(request, env, url) ?? await accountsRoute(request, env, url)
+          ?? await decksRoute(request, env, url) ?? await eventsRoute(request, env, url)
+          ?? await cardEditorRoute(request, env, url)
+          ?? json({ error: 'Not found.' }, 404);
+      }
+      if (legacyMode(path) || path === '/share' || path.startsWith('/share/')) {
+        const html = await env.ASSETS.fetch(new Request(new URL('/', url), request));
+        const shared = /^\/share\/([a-f0-9]{64})$/.exec(path);
+        if (shared && request.method === 'GET' && url.origin === env.APP_ORIGIN) {
+          const deck = await loadSharedDeck(env, shared[1]);
+          return deckPreview(html, deck, env.APP_ORIGIN, path);
+        }
+        if (path === '/share' && request.method === 'GET' && url.origin === env.APP_ORIGIN) {
+          const name = (url.searchParams.get('name') || '').trim().slice(0, 80);
+          const desc = (url.searchParams.get('desc') || '').trim().slice(0, 200);
+          const mode = url.searchParams.get('mode') || 'normal';
+          return deckPreview(html, { name: name || 'Shared deck', description: desc, mode }, env.APP_ORIGIN, path + url.search);
+        }
+        return html;
+      }
+      return env.ASSETS.fetch(request);
+    } catch (error) {
+      if (error instanceof HttpError) return json({ error: error.message }, error.status, error.headers);
+      console.error('Atlas request failed.', error.name);
+      return json({ error: 'Atlas is temporarily unavailable.' }, 503);
+    }
+  }
+};
