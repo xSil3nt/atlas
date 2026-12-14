@@ -1,0 +1,287 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { ORIGIN, callRoute, seedAccount } from './api-helper.js';
+import { createMemoryD1 } from './d1-helper.js';
+import { buildCardCatalog } from '../shared/catalog.js';
+import { accountsRoute } from '../worker/accounts.js';
+import { eventsRoute } from '../worker/events.js';
+
+const sha = 'a'.repeat(40);
+const rawMeta = JSON.parse(readFileSync(new URL('./fixtures/cards-metadata.json', import.meta.url), 'utf8'));
+const catalog = buildCardCatalog(rawMeta, path => `https://example.com/${path}`);
+
+const ids = {
+  admin: 'a'.repeat(64),
+  p1: '1'.repeat(64),
+  p2: '2'.repeat(64),
+  p3: '3'.repeat(64),
+  p4: '4'.repeat(64),
+};
+
+function makeLegalDeck(mode) {
+  const mainCards = Object.values(catalog.decks).flat();
+  const resCards = catalog.resources;
+  const needMain = mode === 'pack' ? 25 : 40;
+  const needRes = mode === 'pack' ? 10 : 20;
+  const main = {};
+  let mainCount = 0;
+  for (const card of mainCards) {
+    if (mainCount >= needMain) break;
+    const take = Math.min(3, needMain - mainCount);
+    main[card.path] = take;
+    mainCount += take;
+  }
+  const commonRes = resCards.find(c => c.resourceType === 'common') || resCards[0];
+  return { main, resource: { [commonRes.path]: needRes } };
+}
+
+async function fixture() {
+  const { sql, DB } = createMemoryD1([
+    '0001_catalog.sql',
+    '0002_accounts.sql',
+    '0003_decks.sql',
+    '0004_card_editor.sql',
+    '0005_card_paths.sql',
+    '0006_events.sql',
+  ], { foreignKeys: true });
+
+  const actors = {
+    admin: await seedAccount(sql, { id: ids.admin, discordId: '100000000000000001', name: 'Host', role: 'admin', tokenChar: 'a' }),
+    p1: await seedAccount(sql, { id: ids.p1, discordId: '100000000000000002', name: 'P1', tokenChar: '1' }),
+    p2: await seedAccount(sql, { id: ids.p2, discordId: '100000000000000003', name: 'P2', tokenChar: '2' }),
+    p3: await seedAccount(sql, { id: ids.p3, discordId: '100000000000000004', name: 'P3', tokenChar: '3' }),
+    p4: await seedAccount(sql, { id: ids.p4, discordId: '100000000000000005', name: 'P4', tokenChar: '4' }),
+  };
+  sql.prepare('INSERT INTO catalog_versions(sha,catalog) VALUES (?, ?)')
+    .run(sha, JSON.stringify({ ...catalog, artVerified: true }));
+  sql.prepare('INSERT INTO catalog_head(singleton,sha,checked_at) VALUES (1, ?, unixepoch())').run(sha);
+
+  return { sql, actors, env: { DB, APP_ORIGIN: ORIGIN } };
+}
+
+function call(f, path, actor, method = 'GET', body, route = eventsRoute) {
+  return callRoute(route, f.env, path, { method, body, auth: actor ? f.actors[actor] : null });
+}
+
+test('full Constructed tournament lifecycle: create, join, seed, submit decks, start, report, dispute, resolve, complete', async () => {
+  const f = await fixture();
+
+  // Invalid create rejected
+  assert.equal((await call(f, '/api/events', 'p1', 'POST', { title: 'Test', mode: 'normal' })).status, 403);
+  assert.equal((await call(f, '/api/events', 'admin', 'POST', { title: '', mode: 'normal' })).status, 400);
+  assert.equal((await call(f, '/api/events', 'admin', 'POST', { title: 'Bad packs', mode: 'pack', packCount: 20 })).status, 400);
+
+  // Create Constructed tournament with no deadline
+  const created = await (await call(f, '/api/events', 'admin', 'POST', { title: 'Friday Constructed', mode: 'normal' })).json();
+  const eventId = created.event.id;
+  assert.equal(created.event.status, 'open');
+  assert.equal(created.event.signupClosesAt, null);
+
+  // Players join; p1 submits deck inline on join; p2..p4 join cleanly
+  const deck = makeLegalDeck('normal');
+  const joinP1 = await call(f, `/api/events/${eventId}/join`, 'p1', 'POST', { deck });
+  assert.equal(joinP1.status, 201);
+  assert.equal((await call(f, `/api/events/${eventId}/join`, 'p2', 'POST')).status, 201);
+  assert.equal((await call(f, `/api/events/${eventId}/join`, 'p3', 'POST')).status, 201);
+  assert.equal((await call(f, `/api/events/${eventId}/join`, 'p4', 'POST')).status, 201);
+
+  // p2 submits deck via PUT /deck
+  assert.equal((await call(f, `/api/events/${eventId}/deck`, 'p2', 'PUT', { deck })).status, 200);
+
+  // Open deck privacy: p2 cannot see p1's deck while open, but admin & p1 can
+  const p2ViewOpen = await (await call(f, `/api/events/${eventId}`, 'p2')).json();
+  assert.equal(p2ViewOpen.players.find(p => p.userId === ids.p1).deck, null);
+  assert.ok(p2ViewOpen.players.find(p => p.userId === ids.p2).deck);
+  assert.equal(p2ViewOpen.matches.length, 7);
+  assert.equal(p2ViewOpen.matches[0].isPreview, true);
+
+  // Admin reorders seeds, shuffles, kicks p4, and p4 rejoins
+  const reorder = await call(f, `/api/events/${eventId}`, 'admin', 'PATCH', { seeds: [ids.p4, ids.p3, ids.p2, ids.p1] });
+  assert.equal(reorder.status, 200);
+  assert.equal((await reorder.json()).players[0].userId, ids.p4);
+
+  const kick = await call(f, `/api/events/${eventId}`, 'admin', 'PATCH', { removeUserId: ids.p4 });
+  assert.equal((await kick.json()).players.length, 3);
+  assert.equal((await call(f, `/api/events/${eventId}/join`, 'p4', 'POST')).status, 201);
+
+  // Enforce explicit seed order for predictable bracket
+  await call(f, `/api/events/${eventId}`, 'admin', 'PATCH', { seeds: [ids.p1, ids.p2, ids.p3, ids.p4] });
+
+  // Start tournament
+  const started = await (await call(f, `/api/events/${eventId}/start`, 'admin', 'POST')).json();
+  assert.equal(started.event.status, 'live');
+  // Now Constructed decks are visible to everyone
+  const p3ViewLive = await (await call(f, `/api/events/${eventId}`, 'p3')).json();
+  assert.ok(p3ViewLive.players.find(p => p.userId === ids.p1).deck);
+
+  // W1-1: p1 vs p4 -> disagree -> change pick -> agree
+  await call(f, `/api/events/${eventId}/matches/W1-1/report`, 'p1', 'POST', { winnerId: ids.p1 });
+  let detail = await (await call(f, `/api/events/${eventId}/matches/W1-1/report`, 'p4', 'POST', { winnerId: ids.p4 })).json();
+  assert.equal(detail.matches.find(m => m.matchId === 'W1-1').status, 'disputed');
+  detail = await (await call(f, `/api/events/${eventId}/matches/W1-1/report`, 'p4', 'POST', { winnerId: ids.p1 })).json();
+  assert.equal(detail.matches.find(m => m.matchId === 'W1-1').status, 'done');
+  assert.equal(detail.matches.find(m => m.matchId === 'W1-1').winnerId, ids.p1);
+
+  // Finish remaining matches via agreement / admin resolve
+  await call(f, `/api/events/${eventId}/matches/W1-2/report`, 'p2', 'POST', { winnerId: ids.p2 });
+  await call(f, `/api/events/${eventId}/matches/W1-2/report`, 'p3', 'POST', { winnerId: ids.p2 });
+
+  // W2-1: p1 beats p2; L1-1: p4 beats p3 -> L2-1: p2 beats p4 -> GF-1: p1 beats p2
+  await call(f, `/api/events/${eventId}/matches/W2-1/resolve`, 'admin', 'POST', { winnerId: ids.p1 });
+  await call(f, `/api/events/${eventId}/matches/L1-1/resolve`, 'admin', 'POST', { winnerId: ids.p4 });
+  await call(f, `/api/events/${eventId}/matches/L2-1/resolve`, 'admin', 'POST', { winnerId: ids.p2 });
+  const finished = await (await call(f, `/api/events/${eventId}/matches/GF-1/resolve`, 'admin', 'POST', { winnerId: ids.p1 })).json();
+  assert.equal(finished.event.status, 'completed');
+  assert.equal(finished.championId, ids.p1);
+
+  // Admin edits W1-1 after downstream matches ran -> requires confirmation
+  const needsConfirm = await call(f, `/api/events/${eventId}/matches/W1-1/resolve`, 'admin', 'POST', { winnerId: ids.p4 });
+  assert.equal(needsConfirm.status, 409);
+  const confirmPayload = await needsConfirm.json();
+  assert.equal(confirmPayload.requiresConfirm, true);
+  assert.ok(confirmPayload.affectedCount >= 3);
+
+  // Confirm reset -> reopens tournament cleanly and clears downstream matches
+  const reopened = await (await call(f, `/api/events/${eventId}/matches/W1-1/resolve`, 'admin', 'POST', {
+    winnerId: ids.p4, confirmReset: true,
+  })).json();
+  assert.equal(reopened.event.status, 'live');
+  assert.equal(reopened.championId, null);
+  assert.equal(reopened.matches.find(m => m.matchId === 'W1-1').winnerId, ids.p4);
+  assert.equal(reopened.matches.find(m => m.matchId === 'W2-1').winnerId, null);
+  assert.equal(reopened.matches.find(m => m.matchId === 'W1-2').winnerId, ids.p2); // sibling unaffected
+});
+
+test('Limited tournament: packs unlock on start, deck locks on submit, match reporting gated on both decks', async () => {
+  const f = await fixture();
+  const created = await (await call(f, '/api/events', 'admin', 'POST', {
+    title: 'Saturday Sealed', mode: 'pack', packCount: 6,
+  })).json();
+  const eventId = created.event.id;
+
+  await call(f, `/api/events/${eventId}/join`, 'p1', 'POST');
+  await call(f, `/api/events/${eventId}/join`, 'p2', 'POST');
+
+  // Cannot open packs or submit Limited deck before start
+  assert.equal((await call(f, `/api/events/${eventId}/packs/open`, 'p1', 'POST')).status, 409);
+  assert.equal((await call(f, `/api/events/${eventId}/deck`, 'p1', 'PUT', { deck: makeLegalDeck('pack') })).status, 409);
+
+  await call(f, `/api/events/${eventId}/start`, 'admin', 'POST');
+
+  // Open all 6 packs for both players
+  for (const actor of ['p1', 'p2']) {
+    for (let i = 0; i < 6; i += 1) {
+      const res = await call(f, `/api/events/${eventId}/packs/open`, actor, 'POST');
+      assert.equal(res.status, 200);
+      const packData = await res.json();
+      assert.equal(packData.pack.length, 12);
+      assert.equal(packData.packsOpened, i + 1);
+    }
+    assert.equal((await call(f, `/api/events/${eventId}/packs/open`, actor, 'POST')).status, 409);
+  }
+
+  // Build legal 25+10 deck from p1's opened inventory
+  const p1Detail = await (await call(f, `/api/events/${eventId}`, 'p1')).json();
+  const p1Main = {};
+  let count = 0;
+  for (const [path, owned] of Object.entries(p1Detail.me.inventory)) {
+    if (!path.startsWith('Resource/') && count < 25) {
+      const take = Math.min(owned, 25 - count);
+      p1Main[path] = take;
+      count += take;
+    }
+  }
+  const commonRes = catalog.resources.find(c => c.resourceType === 'common');
+  const p1Deck = { main: p1Main, resource: { [commonRes.path]: 10 } };
+
+  // Submitting locks p1's deck
+  assert.equal((await call(f, `/api/events/${eventId}/deck`, 'p1', 'PUT', { deck: p1Deck })).status, 200);
+  assert.equal((await call(f, `/api/events/${eventId}/deck`, 'p1', 'PUT', { deck: p1Deck })).status, 409);
+
+  // p2 cannot view p1's locked deck yet, and match reporting is blocked until p2 submits
+  const p2Before = await (await call(f, `/api/events/${eventId}`, 'p2')).json();
+  assert.equal(p2Before.players.find(p => p.userId === ids.p1).deck, null);
+  assert.equal((await call(f, `/api/events/${eventId}/matches/GF-1/report`, 'p1', 'POST', { winnerId: ids.p1 })).status, 409);
+
+  // Build & submit p2's deck
+  const p2Main = {};
+  count = 0;
+  for (const [path, owned] of Object.entries(p2Before.me.inventory)) {
+    if (!path.startsWith('Resource/') && count < 25) {
+      const take = Math.min(owned, 25 - count);
+      p2Main[path] = take;
+      count += take;
+    }
+  }
+  await call(f, `/api/events/${eventId}/deck`, 'p2', 'PUT', { deck: { main: p2Main, resource: { [commonRes.path]: 10 } } });
+
+  // Now p2 can see p1's deck and both can report
+  const p2After = await (await call(f, `/api/events/${eventId}`, 'p2')).json();
+  assert.ok(p2After.players.find(p => p.userId === ids.p1).deck);
+  assert.equal((await call(f, `/api/events/${eventId}/matches/GF-1/report`, 'p1', 'POST', { winnerId: ids.p1 })).status, 200);
+  const done = await (await call(f, `/api/events/${eventId}/matches/GF-1/report`, 'p2', 'POST', { winnerId: ids.p1 })).json();
+  assert.equal(done.event.status, 'completed');
+});
+
+test('signup deadline, close/reopen, leave re-compacts seeds, account export and erasure', async () => {
+  const f = await fixture();
+  const future = Math.floor(Date.now() / 1000) + 3600;
+  const created = await (await call(f, '/api/events', 'admin', 'POST', {
+    title: 'Anarchy Night', mode: 'anarchy', signupClosesAt: future,
+  })).json();
+  const eventId = created.event.id;
+
+  await call(f, `/api/events/${eventId}/join`, 'p1', 'POST');
+  await call(f, `/api/events/${eventId}/join`, 'p2', 'POST');
+  await call(f, `/api/events/${eventId}/leave`, 'p1', 'POST');
+
+  // Seed re-compacted to 1 for p2
+  let detail = await (await call(f, `/api/events/${eventId}`, 'p2')).json();
+  assert.equal(detail.players.length, 1);
+  assert.equal(detail.players[0].seed, 1);
+
+  // Account export includes event_players
+  const exported = await (await call(f, '/api/account/export', 'p2', 'GET', undefined, accountsRoute)).json();
+  assert.equal(exported.events.length, 1);
+  assert.equal(exported.events[0].title, 'Anarchy Night');
+
+  // Expired signup_closes_at blocks join until admin reopens
+  f.sql.prepare('UPDATE events SET signup_closes_at = unixepoch() - 10 WHERE id = ?').run(eventId);
+  assert.equal((await call(f, `/api/events/${eventId}/join`, 'p1', 'POST')).status, 409);
+  await call(f, `/api/events/${eventId}`, 'admin', 'PATCH', { signupsClosed: false });
+  assert.equal((await call(f, `/api/events/${eventId}/join`, 'p1', 'POST')).status, 201);
+
+  // Deleting account removes open event signup
+  assert.equal((await call(f, '/api/account', 'p1', 'DELETE', { confirm: 'delete' }, accountsRoute)).status, 200);
+  detail = await (await call(f, `/api/events/${eventId}`, 'admin')).json();
+  assert.equal(detail.players.some(p => p.userId === ids.p1), false);
+
+  // Delete tournament removes event
+  assert.equal((await call(f, `/api/events/${eventId}`, 'admin', 'DELETE')).status, 200);
+  assert.equal((await call(f, `/api/events/${eventId}`, 'admin')).status, 404);
+});
+
+test('3-player tournament edit whose only downstream match is an auto-bye skips confirm prompt and updates bye winner', async () => {
+  const f = await fixture();
+  const created = await (await call(f, '/api/events', 'admin', 'POST', { title: 'Three Player Cup', mode: 'normal' })).json();
+  const eventId = created.event.id;
+
+  await call(f, `/api/events/${eventId}/join`, 'p1', 'POST');
+  await call(f, `/api/events/${eventId}/join`, 'p2', 'POST');
+  await call(f, `/api/events/${eventId}/join`, 'p3', 'POST');
+  await call(f, `/api/events/${eventId}/start`, 'admin', 'POST');
+
+  // Resolve W1-2: p2 beats p3 -> L1-1 auto-resolves as bye for p3
+  const first = await (await call(f, `/api/events/${eventId}/matches/W1-2/resolve`, 'admin', 'POST', { winnerId: ids.p2 })).json();
+  assert.equal(first.matches.find(m => m.matchId === 'L1-1').status, 'bye');
+  assert.equal(first.matches.find(m => m.matchId === 'L1-1').winnerId, ids.p3);
+
+  // Admin edits W1-2 directly (no confirmReset needed because L1-1 is an auto-bye)
+  const edited = await call(f, `/api/events/${eventId}/matches/W1-2/resolve`, 'admin', 'POST', { winnerId: ids.p3 });
+  assert.equal(edited.status, 200);
+  const editedData = await edited.json();
+  assert.equal(editedData.matches.find(m => m.matchId === 'W1-2').winnerId, ids.p3);
+  assert.equal(editedData.matches.find(m => m.matchId === 'L1-1').winnerId, ids.p2);
+  assert.equal(editedData.matches.find(m => m.matchId === 'L2-1').player2Id, ids.p2);
+});
