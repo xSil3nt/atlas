@@ -92,16 +92,19 @@ export function mountDeckLibrary({
   const editor = h('section', { className: 'deck-library__editor', hidden: '' });
   const editorArt = h('img', { className: 'deck-library__editor-art', alt: '', hidden: '' });
   const editorHeading = h('h3', { className: 'deck-library__editor-heading' });
-  const heroTitleRow = h('div', { className: 'deck-library__hero-title-row' }, [editorHeading]);
+  const nameInput = h('input', { className: 'deck-library__name-input', maxlength: '80', 'aria-label': 'Deck name', hidden: '' });
+  const heroTitleRow = h('div', { className: 'deck-library__hero-title-row' }, [editorHeading, nameInput]);
   const editorMeta = h('div', { className: 'deck-library__hero-meta' });
   const breakdownStrip = h('div', { className: 'deck-view__breakdown', hidden: '' });
 
   const openButton = h('button', { type: 'button', className: 'atlas-primary', text: 'Open in builder' });
   const copyLinkButton = h('button', { type: 'button', className: 'atlas-ghost', text: 'Copy link' });
+  const coverMenuBtn = h('button', { type: 'button', role: 'menuitem', text: 'Change cover' });
   const duplicateMenuBtn = h('button', { type: 'button', role: 'menuitem', text: 'Duplicate' });
+  const versionsMenuBtn = h('button', { type: 'button', role: 'menuitem', text: 'Version history' });
   const deleteMenuBtn = h('button', { type: 'button', role: 'menuitem', className: 'deck-library__more-danger', text: 'Delete' });
   const moreMenuList = h('div', { className: 'deck-library__more-menu', role: 'menu' }, [
-    duplicateMenuBtn, h('hr'), deleteMenuBtn,
+    coverMenuBtn, duplicateMenuBtn, versionsMenuBtn, h('hr'), deleteMenuBtn,
   ]);
   const moreSummary = h('summary', { className: 'atlas-ghost', text: '⋯', 'aria-label': 'More actions' });
   const moreMenu = h('details', { className: 'deck-library__more' }, [moreSummary, moreMenuList]);
@@ -110,8 +113,13 @@ export function mountDeckLibrary({
   const heroInfo = h('div', { className: 'deck-library__hero-info' }, [heroTitleRow, editorMeta, breakdownStrip, heroActions]);
   const deckHero = h('div', { className: 'deck-library__hero' }, [editorArt, heroInfo]);
 
-  const descView = h('div', { className: 'deck-library__desc', 'aria-label': 'Deck description' });
-  const descWrap = h('div', { className: 'deck-library__desc-wrap' }, [descView]);
+  const descView = h('div', { className: 'deck-library__desc', role: 'button', tabindex: '0', 'aria-label': 'Deck description' });
+  const descInput = h('textarea', { className: 'deck-library__desc-input', rows: '3', maxlength: '2000', placeholder: 'Add a description…', 'aria-label': 'Deck description' });
+  const descCancelBtn = h('button', { type: 'button', className: 'atlas-ghost', text: 'Cancel' });
+  const descSaveBtn = h('button', { type: 'button', className: 'atlas-primary', text: 'Save' });
+  const descActions = h('div', { className: 'deck-library__desc-actions' }, [descCancelBtn, descSaveBtn]);
+  const descEditor = h('div', { className: 'deck-library__desc-editor', hidden: '' }, [descInput, descActions]);
+  const descWrap = h('div', { className: 'deck-library__desc-wrap' }, [descView, descEditor]);
 
   const cardsPreview = h('div', { className: 'deck-view__sections' });
 
@@ -153,6 +161,30 @@ export function mountDeckLibrary({
   ]);
   document.body.append(saveDialog);
 
+  // Cover picker modal
+  const coverGrid = h('div', { className: 'deck-cover__grid' });
+  const closeCoverBtn = h('button', { type: 'button', className: 'atlas-ghost', text: 'Cancel' });
+  const closeCoverX = h('button', { type: 'button', className: 'atlas-modal-x', text: '×', 'aria-label': 'Close' });
+  const coverDialog = h('dialog', { className: 'atlas-dialog deck-cover', 'aria-labelledby': 'deck-cover-title' }, [
+    h('header', { className: 'atlas-dialog-heading' }, [h('h2', { id: 'deck-cover-title', text: 'Choose cover' }), closeCoverX]),
+    coverGrid,
+    h('div', { className: 'atlas-dialog-actions' }, [closeCoverBtn]),
+  ]);
+  document.body.append(coverDialog);
+
+  // Version history modal
+  const versionsStatus = h('p', { className: 'deck-versions__status', text: '' });
+  const versionsList = h('ul', { className: 'deck-versions__list' });
+  const closeVersionsBtn = h('button', { type: 'button', className: 'atlas-ghost', text: 'Close' });
+  const closeVersionsX = h('button', { type: 'button', className: 'atlas-modal-x', text: '×', 'aria-label': 'Close' });
+  const versionsDialog = h('dialog', { className: 'atlas-dialog deck-versions', 'aria-labelledby': 'deck-versions-title' }, [
+    h('header', { className: 'atlas-dialog-heading' }, [h('h2', { id: 'deck-versions-title', text: 'Version history' }), closeVersionsX]),
+    versionsStatus,
+    versionsList,
+    h('div', { className: 'atlas-dialog-actions' }, [closeVersionsBtn]),
+  ]);
+  document.body.append(versionsDialog);
+
   const header = h('header', { className: 'deck-library__header' }, [
     h('div', { className: 'deck-library__title-group' }, [title, subtitle]),
   ]);
@@ -168,6 +200,8 @@ export function mountDeckLibrary({
   let activeAccountId = null;
 
   let currentShareUrl = '';
+  let editingName = false;
+  let editingDesc = false;
 
   function toast(message, tone = 'info') {
     if (!message) return;
@@ -315,7 +349,11 @@ export function mountDeckLibrary({
     selected = deck;
     emptySelection.hidden = true;
     moreMenu.open = false;
+    editingName = false;
+    editingDesc = false;
+    nameInput.hidden = true;
     editorHeading.hidden = false;
+    descEditor.hidden = true;
     resetCopied(copyLinkButton, 'Copy link');
 
     const value = deck.source === 'account' ? cloudDecks.find(item => item.id === deck.id) : deck;
@@ -324,6 +362,10 @@ export function mountDeckLibrary({
     const isCloud = deck.source === 'account';
 
     editorHeading.textContent = value.name || 'Untitled deck';
+    editorHeading.classList.add('is-editable');
+    editorHeading.tabIndex = 0;
+    editorHeading.title = 'Click to rename';
+    editorHeading.setAttribute('role', 'button');
 
     const main = value.contents?.main || {};
     const resource = value.contents?.resource || {};
@@ -349,14 +391,21 @@ export function mountDeckLibrary({
     renderDeckBreakdown(breakdownStrip, main, cardMeta, { packsOpened: value.packsOpened, mode: value.mode });
 
     const trimmedDesc = (value.description || '').trim();
-    descView.hidden = !trimmedDesc;
-    descWrap.hidden = !trimmedDesc;
-    descView.textContent = trimmedDesc;
+    descView.hidden = false;
+    descWrap.hidden = false;
+    descView.textContent = trimmedDesc || 'Add a description…';
+    descView.classList.toggle('is-placeholder', !trimmedDesc);
+    descView.classList.add('is-editable');
+    descView.setAttribute('role', 'button');
+    descView.tabIndex = 0;
+    descView.title = trimmedDesc ? 'Click to edit description' : 'Add a description';
 
     currentShareUrl = getShareUrl(value);
     copyLinkButton.hidden = !currentShareUrl;
 
     moreMenu.hidden = false;
+    coverMenuBtn.hidden = !mainCount && !resourceCount;
+    versionsMenuBtn.hidden = !isCloud;
 
     renderDeckSections(cardsPreview, {
       main,
@@ -374,6 +423,185 @@ export function mountDeckLibrary({
     });
     editor.hidden = false;
     if (!skipRender) render();
+  }
+
+  function startNameEdit() {
+    if (!selected || false || editingName) return;
+    editingName = true;
+    nameInput.value = currentSelectedValue()?.name || editorHeading.textContent || '';
+    editorHeading.hidden = true;
+    nameInput.hidden = false;
+    nameInput.focus();
+    nameInput.select();
+  }
+
+  async function commitNameEdit() {
+    if (!editingName) return;
+    editingName = false;
+    const nextName = nameInput.value.trim();
+    const currentName = currentSelectedValue()?.name || '';
+    nameInput.hidden = true;
+    editorHeading.hidden = false;
+    if (!nextName || nextName === currentName) return;
+    await patchSelectedFields({ name: nextName });
+  }
+
+  function cancelNameEdit() {
+    if (!editingName) return;
+    editingName = false;
+    nameInput.hidden = true;
+    editorHeading.hidden = false;
+  }
+
+  function startDescEdit() {
+    if (!selected || false || editingDesc) return;
+    editingDesc = true;
+    descInput.value = currentSelectedValue()?.description || '';
+    descView.hidden = true;
+    descEditor.hidden = false;
+    descInput.focus();
+  }
+
+  async function commitDescEdit() {
+    if (!editingDesc) return;
+    editingDesc = false;
+    const nextDesc = descInput.value.trim();
+    const currentDesc = (currentSelectedValue()?.description || '').trim();
+    descEditor.hidden = true;
+    descView.hidden = false;
+    if (nextDesc === currentDesc) return;
+    await patchSelectedFields({ description: nextDesc });
+  }
+
+  function cancelDescEdit() {
+    if (!editingDesc) return;
+    editingDesc = false;
+    descEditor.hidden = true;
+    descView.hidden = false;
+  }
+
+  async function patchSelectedFields(partial) {
+    if (!selected || false) return false;
+    const isCloud = selected.source === 'account';
+    const deck = isCloud ? cloudDecks.find(value => value.id === selected.id) : localDecks.find(value => value.id === selected.id);
+    if (!deck) return false;
+    const nextFields = {
+      name: partial.name !== undefined ? (partial.name.trim() || 'Untitled deck') : deck.name,
+      description: partial.description !== undefined ? partial.description : (deck.description || ''),
+      cover: partial.cover !== undefined ? (partial.cover || null) : (deck.cover || null),
+    };
+    if (
+      nextFields.name === (deck.name || '')
+      && nextFields.description === (deck.description || '')
+      && nextFields.cover === (deck.cover || null)
+    ) {
+      return true;
+    }
+    if (!isCloud) {
+      deck.name = nextFields.name;
+      deck.description = nextFields.description;
+      deck.cover = nextFields.cover;
+      deck.updatedAt = new Date().toISOString();
+      persistLocal('Deck updated.');
+      selected = { ...deck, source: 'device' };
+      selectDeck(selected);
+      emitActiveDeck();
+      return true;
+    }
+    const body = { ...nextFields, expectedRevision: deck.revision, operationKey: makeOperationKey('deck') };
+    try {
+      const response = await fetchAccount(`/api/decks/${deck.id}`, { method: 'PATCH', body });
+      Object.assign(deck, response.deck || response);
+      persistAccount('Deck updated.');
+      selected = { ...cloudLocal(deck), source: 'account' };
+      selectDeck(selected);
+      emitActiveDeck();
+      return true;
+    } catch (error) {
+      toast(error.message || 'Could not update deck.', 'warning');
+      selectDeck({ ...cloudLocal(deck), source: 'account' });
+      return false;
+    }
+  }
+
+  function openCoverDialog() {
+    if (!selected || false) return;
+    const value = currentSelectedValue();
+    if (!value) return;
+    const main = value.contents?.main || {};
+    const resource = value.contents?.resource || {};
+    const paths = [...new Set([...Object.keys(main), ...Object.keys(resource)])]
+      .sort((a, b) => cardLabel(a).localeCompare(cardLabel(b)));
+    coverGrid.replaceChildren();
+
+    const autoBtn = h('button', {
+      type: 'button',
+      className: `deck-cover__option deck-cover__option--auto${!value.cover ? ' is-selected' : ''}`,
+      onClick: () => { coverDialog.close(); patchSelectedFields({ cover: null }); },
+    }, [
+      h('span', { className: 'deck-cover__auto-label', text: 'Auto (first card)' }),
+    ]);
+    coverGrid.append(autoBtn);
+
+    for (const path of paths) {
+      const label = cardLabel(path);
+      const src = artworkByPath?.get(path) || cardMeta(path)?.url;
+      const option = h('button', {
+        type: 'button',
+        className: `deck-cover__option${value.cover === path ? ' is-selected' : ''}`,
+        onClick: () => { coverDialog.close(); patchSelectedFields({ cover: path }); },
+      });
+      if (src) option.append(h('img', { src, alt: '', loading: 'lazy' }));
+      option.append(h('span', { text: label }));
+      coverGrid.append(option);
+    }
+
+    coverDialog.showModal();
+  }
+
+  async function openVersionsDialog() {
+    if (!selected || selected.source !== 'account') return;
+    const deck = cloudDecks.find(item => item.id === selected.id);
+    if (!deck) return;
+    versionsStatus.textContent = 'Loading…';
+    versionsList.replaceChildren();
+    versionsDialog.showModal();
+    try {
+      const response = await fetchAccount(`/api/decks/${deck.id}/versions`);
+      if (!versionsDialog.open || selected?.id !== deck.id || selected?.source !== 'account') return;
+      const list = response.versions || [];
+      if (!list.length) {
+        versionsStatus.textContent = 'No saved versions.';
+        return;
+      }
+      versionsStatus.textContent = '';
+      for (const version of list) {
+        const mainCount = totalCards(version.contents?.main);
+        const resCount = totalCards(version.contents?.resource);
+        const dateText = version.createdAt
+          ? new Date(Number(version.createdAt) * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+          : '';
+        const isCurrent = version.revision === deck.revision;
+        const metaText = [dateText, `${mainCount}/${resCount}`].filter(Boolean).join(' · ');
+        const action = isCurrent
+          ? h('span', { className: 'atlas-pill', 'data-tone': 'accent', text: 'Current' })
+          : h('button', {
+            type: 'button',
+            className: 'atlas-ghost',
+            text: 'Restore',
+            onClick: () => restoreVersion(deck, version.revision),
+          });
+        versionsList.append(h('li', { className: 'deck-versions__row' }, [
+          h('div', { className: 'deck-versions__info' }, [
+            h('strong', { text: `Version ${version.revision}` }),
+            h('span', { className: 'deck-versions__meta', text: metaText }),
+          ]),
+          action,
+        ]));
+      }
+    } catch {
+      if (versionsDialog.open) versionsStatus.textContent = 'Could not load version history.';
+    }
   }
 
   async function openSelected() {
@@ -566,6 +794,35 @@ export function mountDeckLibrary({
     render();
   }
 
+  async function restoreVersion(deck, revision) {
+    if (!deck || !Number.isSafeInteger(revision) || revision < 1) return;
+    const ok = await confirmDialog({
+      title: 'Restore version',
+      message: `Restore "${deck.name}" to version ${revision}?`,
+      details: 'Saves a new version while keeping earlier ones.',
+      confirmLabel: 'Restore',
+    });
+    if (!ok) return;
+    const body = { revision, expectedRevision: deck.revision, operationKey: makeOperationKey('deck') };
+    try {
+      const response = await fetchAccount(`/api/decks/${deck.id}/restore`, { method: 'POST', body });
+      Object.assign(deck, response.deck || response);
+      versionsDialog.close();
+      persistAccount(`Restored version ${revision}.`);
+      if (activeCloudId === deck.id) {
+        await preserveWorking(deck);
+        applyWorkingDeck({
+          mode: deck.mode, main: copy(deck.contents.main || {}), resource: copy(deck.contents.resource || {}),
+          inventory: copy(deck.casualPool || {}), casualPool: copy(deck.casualPool || {}), packsOpened: deck.packsOpened || 0, catalogSha: deck.catalogSha,
+        });
+      }
+      selectDeck({ ...cloudLocal(deck), source: 'account' });
+      emitActiveDeck();
+    } catch (error) {
+      versionsStatus.textContent = error.message || 'Could not restore version.';
+    }
+  }
+
   async function updateActiveSaved() {
     cacheAccount();
     const working = getWorkingDeck();
@@ -750,7 +1007,55 @@ export function mountDeckLibrary({
     }
   });
 
+  editorHeading.addEventListener('click', startNameEdit);
+  editorHeading.addEventListener('keydown', event => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      startNameEdit();
+    }
+  });
+  nameInput.addEventListener('keydown', event => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      commitNameEdit();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      cancelNameEdit();
+      editorHeading.focus();
+    }
+  });
+  nameInput.addEventListener('blur', commitNameEdit);
+
+  descView.addEventListener('click', startDescEdit);
+  descView.addEventListener('keydown', event => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      startDescEdit();
+    }
+  });
+  descCancelBtn.addEventListener('mousedown', event => event.preventDefault());
+  descSaveBtn.addEventListener('mousedown', event => event.preventDefault());
+  descCancelBtn.addEventListener('click', () => { cancelDescEdit(); descView.focus(); });
+  descSaveBtn.addEventListener('click', commitDescEdit);
+  descInput.addEventListener('keydown', event => {
+    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+      event.preventDefault();
+      commitDescEdit();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      cancelDescEdit();
+      descView.focus();
+    }
+  });
+  descEditor.addEventListener('focusout', () => {
+    setTimeout(() => {
+      if (editingDesc && !descEditor.contains(document.activeElement)) commitDescEdit();
+    }, 0);
+  });
+
+  coverMenuBtn.addEventListener('click', () => { moreMenu.open = false; openCoverDialog(); });
   duplicateMenuBtn.addEventListener('click', () => { moreMenu.open = false; duplicateSelected(); });
+  versionsMenuBtn.addEventListener('click', () => { moreMenu.open = false; openVersionsDialog(); });
   deleteMenuBtn.addEventListener('click', () => { moreMenu.open = false; deleteSelected(); });
 
   document.addEventListener('click', event => {
@@ -795,6 +1100,14 @@ export function mountDeckLibrary({
   cancelSave.addEventListener('click', () => saveDialog.close());
   closeSaveX.addEventListener('click', () => saveDialog.close());
   saveDialog.addEventListener('click', event => { if (event.target === saveDialog) saveDialog.close(); });
+
+  closeCoverBtn.addEventListener('click', () => coverDialog.close());
+  closeCoverX.addEventListener('click', () => coverDialog.close());
+  coverDialog.addEventListener('click', event => { if (event.target === coverDialog) coverDialog.close(); });
+
+  closeVersionsBtn.addEventListener('click', () => versionsDialog.close());
+  closeVersionsX.addEventListener('click', () => versionsDialog.close());
+  versionsDialog.addEventListener('click', event => { if (event.target === versionsDialog) versionsDialog.close(); });
 
   backToDecks.addEventListener('click', () => {
     library.classList.remove('is-showing-deck');
