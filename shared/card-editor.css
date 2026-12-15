@@ -1,0 +1,201 @@
+.card-editor-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem 1rem;
+  margin-bottom: 1.25rem;
+}
+
+.card-editor-title-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .45rem .85rem;
+}
+
+.card-editor-header h1 {
+  margin: 0;
+  font-size: clamp(1.55rem, 3.6vw, 2.1rem);
+  line-height: 1.1;
+}
+
+.card-editor-status {
+  color: var(--muted);
+  font-size: .82rem;
+}
+
+.card-editor-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .45rem;
+}
+
+.card-editor-layout {
+  display: grid;
+  grid-template-columns: minmax(16.5rem, 20.5rem) minmax(0, 1fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+
+.card-editor-results,
+.card-editor-workspace {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 1.05rem;
+  min-width: 0;
+  background: var(--surface);
+}
+
+.card-editor-browse-heading {
+  margin: 0 0 .75rem;
+  font-size: 1.05rem;
+}
+
+.card-editor-toolbar {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: .5rem;
+}
+
+.card-editor-toolbar input {
+  width: 100%;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.card-editor-organ-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+  margin-top: .1rem;
+}
+
+.atlas-chip.card-editor-organ-filter {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 0;
+  min-height: 30px;
+  padding: .2rem .35rem;
+  border-radius: var(--radius-sm);
+}
+
+.card-editor-organ-filter img { width: 15px; height: 15px; object-fit: contain; }
+
+.card-editor-count {
+  margin: .85rem 0 .45rem;
+  color: var(--muted);
+  font-size: .78rem;
+}
+
+.card-editor-list {
+  max-height: 62dvh;
+  overflow-y: auto;
+  border-block: 1px solid var(--border);
+}
+
+.card-editor-row + .card-editor-row { border-top: 1px solid var(--border); }
+
+.card-editor-row:has(.card-editor-bulk-select) {
+  display: grid;
+  grid-template-columns: 1.9rem minmax(0, 1fr);
+  align-items: center;
+}
+
+.card-editor-bulk-select {
+  display: grid;
+  place-items: center;
+  font-size: 0;
+  cursor: pointer;
+}
+
+.card-editor-list .card-editor-select {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  align-items: center;
+  width: 100%;
+  padding: .5rem .55rem;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+  gap: .65rem;
+}
+
+.card-editor-list .card-editor-select:hover { background: rgba(255, 255, 255, 0.04); }
+.card-editor-list .card-editor-select[aria-pressed="true"] {
+  background: var(--surface2);
+  box-shadow: inset 0 0 0 1px var(--accent-border);
+}
+
+.card-editor-thumb {
+  width: 40px;
+  aspect-ratio: 5 / 7;
+  object-fit: cover;
+  border-radius: var(--card-art-radius);
+}
+
+.card-editor-caption { display: grid; gap: .16rem; min-width: 0; overflow-wrap: anywhere; }
+.card-editor-caption-name { font-weight: 600; font-size: .88rem; }
+.card-editor-caption-meta, .card-editor-card-meta { color: var(--muted); font-size: .76rem; }
+
+.card-editor-workspace {
+  padding: clamp(1rem, 2.5vw, 1.65rem);
+  min-height: 22rem;
+}
+
+.card-editor-empty {
+  border: 0;
+  color: var(--muted);
+  padding: 4rem 1rem;
+  text-align: center;
+}
+
+.card-editor-identity {
+  padding-bottom: .85rem;
+  margin-bottom: 1.15rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.card-editor-back { display: none; }
+
+.card-editor-identity .card-editor-card-name {
+  font: 600 clamp(1.35rem, 3vw, 1.85rem)/1.15 "Outfit", system-ui, sans-serif;
+  margin: 0 0 .25rem;
+}
+
+.card-editor-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(13.5rem, 18rem);
+  gap: 1.25rem 1.8rem;
+  align-items: start;
+}
+
+.card-editor-main-col {
+  grid-column: 1;
+  display: grid;
+  gap: 1.15rem;
+  min-width: 0;
+}
+
+.card-editor-side-col {
+  grid-column: 2;
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.card-editor-artwork {
+  display: grid;
+  gap: .55rem;
+}
+
+.card-editor-art-header h3,
+.card-editor-gameplay h3,
+.card-editor-preview-box h3 {
+  margin: 0 0 .25rem;
+  font-size: 1.05rem;
+  color: var(--text);
+}
+
