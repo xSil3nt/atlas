@@ -1,0 +1,855 @@
+import './deck-library.css';
+import { accountRequest, atlasAccount } from './account-menu.js';
+import { RESOURCES } from './catalog.js';
+import { renderDeckBreakdown, renderDeckSections } from './deck-view.js';
+import {
+  copyText,
+  el as h,
+  fallbackCardName,
+  flashCopied,
+  makeOperationKey,
+  modeLabel,
+  resetCopied,
+  totalCards,
+} from './dom.js';
+import { clearAccountDeckCache, createLocalDeck, readAccountDeckState, readLocalDecks, safeLocalStorage, stableDeckContents, writeAccountDeckState, writeLocalDecks } from './local-decks.js';
+import { confirmDialog } from './ui-dialogs.js';
+
+const copy = value => JSON.parse(JSON.stringify(value));
+const hasCards = deck => Object.keys(deck?.main || {}).length || Object.keys(deck?.resource || {}).length || Object.keys(deck?.inventory || {}).length;
+const cloudLocal = deck => ({
+  ...deck, cloudId: deck.id, mode: deck.mode, contents: deck.contents || { main: {}, resource: {} },
+  casualPool: deck.casualPool || {}, packsOpened: deck.packsOpened || 0, description: deck.description || '', updatedAt: String(deck.updatedAt || ''),
+});
+const deckBody = deck => ({
+  name: deck.name, mode: deck.mode, description: deck.description || '', cover: deck.cover || null, contents: deck.contents,
+  casualPool: deck.casualPool || {}, packsOpened: deck.packsOpened || 0, catalogSha: deck.catalogSha || null,
+});
+function updatedMs(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? (value < 1e12 ? value * 1000 : value) : 0;
+  const text = String(value || '').trim();
+  if (!text) return 0;
+  if (/^\d+(?:\.\d+)?$/.test(text)) {
+    const num = Number(text);
+    return Number.isFinite(num) ? (num < 1e12 ? num * 1000 : num) : 0;
+  }
+  const parsed = Date.parse(text);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+export function mountDeckLibrary({
+  getWorkingDeck,
+  applyWorkingDeck,
+  artworkByPath,
+  cardsByPath = null,
+  exportDeckSheet = null,
+  buildShareUrl = null,
+  notify = null,
+  attachPreview = null,
+  openCardPreview = null,
+  onActiveDeckChange = null,
+  onOpen,
+  storage,
+  fetchAccount = accountRequest,
+  getAccount = atlasAccount,
+} = {}) {
+  const localStorage = storage === undefined ? safeLocalStorage() : storage;
+  const library = h('section', { className: 'atlas-panel deck-library', 'aria-labelledby': 'deck-library-title' });
+  const title = h('h2', { id: 'deck-library-title', text: 'My Decks' });
+  const subtitle = h('span', { className: 'deck-library__subtitle' });
+  const status = h('p', { className: 'deck-library__status', role: 'status', 'aria-live': 'polite' });
+
+  const search = h('input', { type: 'search', className: 'deck-library__search', placeholder: 'Search', 'aria-label': 'Search decks' });
+  const sort = h('select', { 'aria-label': 'Sort decks' }, [
+    h('option', { value: 'recent', text: 'Recent' }),
+    h('option', { value: 'name', text: 'Name' }),
+  ]);
+  const searchRow = h('div', { className: 'deck-library__search-row' }, [search, sort]);
+
+  const modePills = h('div', { className: 'atlas-segmented deck-library__mode-pills', role: 'group', 'aria-label': 'Filter by mode' });
+  let activeModeFilter = 'all';
+  const modeButtons = [
+    ['all', 'All'],
+    ['normal', 'Constructed'],
+    ['pack', 'Limited'],
+    ['anarchy', 'Anarchy'],
+  ].map(([value, label]) => {
+    const btn = h('button', { type: 'button', text: label, 'aria-pressed': String(value === 'all') });
+    btn.dataset.modeFilter = value;
+    btn.addEventListener('click', () => {
+      activeModeFilter = value;
+      for (const b of modeButtons) b.setAttribute('aria-pressed', String(b.dataset.modeFilter === value));
+      render();
+    });
+    modePills.append(btn);
+    return btn;
+  });
+
+  const filters = h('div', { className: 'deck-library__filters' }, [searchRow, modePills]);
+  const rows = h('div', { className: 'deck-library__list' });
+  const listPane = h('div', { className: 'deck-library__list-pane' }, [filters, rows]);
+
+  const editor = h('section', { className: 'deck-library__editor', hidden: '' });
+  const editorArt = h('img', { className: 'deck-library__editor-art', alt: '', hidden: '' });
+  const editorHeading = h('h3', { className: 'deck-library__editor-heading' });
+  const heroTitleRow = h('div', { className: 'deck-library__hero-title-row' }, [editorHeading]);
+  const editorMeta = h('div', { className: 'deck-library__hero-meta' });
+  const breakdownStrip = h('div', { className: 'deck-view__breakdown', hidden: '' });
+
+  const openButton = h('button', { type: 'button', className: 'atlas-primary', text: 'Open in builder' });
+  const copyLinkButton = h('button', { type: 'button', className: 'atlas-ghost', text: 'Copy link' });
+  const duplicateMenuBtn = h('button', { type: 'button', role: 'menuitem', text: 'Duplicate' });
+  const deleteMenuBtn = h('button', { type: 'button', role: 'menuitem', className: 'deck-library__more-danger', text: 'Delete' });
+  const moreMenuList = h('div', { className: 'deck-library__more-menu', role: 'menu' }, [
+    duplicateMenuBtn, h('hr'), deleteMenuBtn,
+  ]);
+  const moreSummary = h('summary', { className: 'atlas-ghost', text: '⋯', 'aria-label': 'More actions' });
+  const moreMenu = h('details', { className: 'deck-library__more' }, [moreSummary, moreMenuList]);
+
+  const heroActions = h('div', { className: 'deck-library__hero-actions' }, [openButton, copyLinkButton, moreMenu]);
+  const heroInfo = h('div', { className: 'deck-library__hero-info' }, [heroTitleRow, editorMeta, breakdownStrip, heroActions]);
+  const deckHero = h('div', { className: 'deck-library__hero' }, [editorArt, heroInfo]);
+
+  const descView = h('div', { className: 'deck-library__desc', 'aria-label': 'Deck description' });
+  const descWrap = h('div', { className: 'deck-library__desc-wrap' }, [descView]);
+
+  const cardsPreview = h('div', { className: 'deck-view__sections' });
+
+  editor.append(deckHero, descWrap, cardsPreview);
+
+  const emptySelection = h('div', { className: 'deck-library__empty-selection' }, [
+    h('strong', { text: 'Select a deck' }),
+  ]);
+  const backToDecks = h('button', { type: 'button', className: 'deck-library__back atlas-ghost', text: '← Decks' });
+  const selectedPane = h('section', { className: 'deck-library__selected-pane', 'aria-label': 'Selected deck' }, [
+    backToDecks, emptySelection, editor,
+  ]);
+
+  const emptyLibrary = h('div', { className: 'atlas-empty-state deck-library__empty-state', hidden: '' }, [
+    h('strong', { text: 'No saved decks yet.' }),
+    h('div', { className: 'deck-library__empty-actions' }, [
+      h('a', { href: '/', className: 'atlas-primary', text: 'Open deckbuilder' }),
+    ]),
+  ]);
+
+  // Save deck modal (opened from Deckbuilder sidebar)
+  const saveSummary = h('div', { className: 'deck-save__summary' });
+  const newName = h('input', { maxlength: '80', 'aria-label': 'Deck name' });
+  const newDescription = h('textarea', { rows: '2', maxlength: '2000', placeholder: 'Optional', 'aria-label': 'Description' });
+  const saveError = h('p', { className: 'atlas-modal-error', role: 'alert', hidden: '' });
+  const saveCurrentButton = h('button', { type: 'button', className: 'atlas-primary', text: 'Save' });
+  const updateActiveButton = h('button', { type: 'button', className: 'atlas-ghost', text: 'Update current', hidden: '' });
+  const cancelSave = h('button', { type: 'button', className: 'atlas-ghost', text: 'Cancel' });
+  const closeSaveX = h('button', { type: 'button', className: 'atlas-modal-x', text: '×', 'aria-label': 'Close' });
+  const saveDialog = h('dialog', { className: 'atlas-dialog deck-save', 'aria-labelledby': 'deck-save-title' }, [
+    h('header', { className: 'atlas-dialog-heading' }, [h('h2', { id: 'deck-save-title', text: 'Save deck' }), closeSaveX]),
+    saveSummary,
+    h('div', { className: 'deck-save__fields' }, [
+      h('label', {}, [h('span', { text: 'Deck name' }), newName]),
+      h('label', {}, [h('span', { text: 'Description' }), newDescription]),
+    ]),
+    saveError,
+    h('div', { className: 'atlas-dialog-actions' }, [cancelSave, updateActiveButton, saveCurrentButton]),
+  ]);
+  document.body.append(saveDialog);
+
+  const header = h('header', { className: 'deck-library__header' }, [
+    h('div', { className: 'deck-library__title-group' }, [title, subtitle]),
+  ]);
+  const workspace = h('div', { className: 'deck-library__workspace' }, [listPane, selectedPane]);
+  library.append(header, status, emptyLibrary, workspace);
+
+  let localDecks = readLocalDecks(localStorage).decks;
+  let cloudDecks = [];
+
+  let selected = null;
+  let activeCloudId = null;
+  let activeLocalId = null;
+  let activeAccountId = null;
+
+  let currentShareUrl = '';
+
+  function toast(message, tone = 'info') {
+    if (!message) return;
+    if (notify) notify(message, tone);
+    else status.textContent = message;
+  }
+
+  function accountId() { const user = getAccount(); return user?.id || user?.discordId || null; }
+
+  function emitActiveDeck(syncOverride = null) {
+    if (!onActiveDeckChange) return;
+    if (activeCloudId && activeAccountId) {
+      const deck = cloudDecks.find(item => item.id === activeCloudId);
+      if (!deck) { onActiveDeckChange(null); return; }
+      const current = snapshot();
+      const dirty = JSON.stringify(stableDeckContents(current))
+        !== JSON.stringify(stableDeckContents(deck));
+      const syncState = syncOverride || (dirty ? 'unsaved' : 'synced');
+      onActiveDeckChange({ id: deck.id, source: 'account', name: deck.name, syncState });
+      return;
+    }
+    if (activeLocalId) {
+      const deck = localDecks.find(item => item.id === activeLocalId);
+      if (!deck) { onActiveDeckChange(null); return; }
+      const current = snapshot();
+      const dirty = JSON.stringify(stableDeckContents(current))
+        !== JSON.stringify(stableDeckContents(deck));
+      onActiveDeckChange({ id: deck.id, source: 'device', name: deck.name, syncState: syncOverride || (dirty ? 'unsaved' : 'device') });
+      return;
+    }
+    onActiveDeckChange(null);
+  }
+
+  function getActiveShareInfo() {
+    if (activeCloudId && activeAccountId) {
+      const deck = cloudDecks.find(item => item.id === activeCloudId);
+      if (!deck) return null;
+      const dirty = JSON.stringify(stableDeckContents(snapshot()))
+        !== JSON.stringify(stableDeckContents(deck));
+      return {
+        deck: { ...cloudLocal(deck), source: 'account' },
+        synced: Boolean(deck.shareToken) && !dirty,
+      };
+    }
+    if (activeLocalId) {
+      const deck = localDecks.find(item => item.id === activeLocalId);
+      if (!deck) return null;
+      return { deck: { ...deck, source: 'device' }, synced: false };
+    }
+    return null;
+  }
+
+  function persistLocal(message = '') {
+    const result = writeLocalDecks(localDecks, localStorage);
+    if (!result.ok) status.textContent = 'Could not save locally. Browser storage may be full.';
+    else if (message) toast(message, 'success');
+    return result.ok;
+  }
+
+  function persistAccount(message = '', tone = 'success') {
+    if (!activeAccountId) return false;
+    const result = writeAccountDeckState(activeAccountId, { decks: cloudDecks, pending: [], conflicts: [] }, localStorage);
+    if (!result.ok) status.textContent = 'Could not cache decks locally.';
+    else if (message) toast(message, tone);
+    return result.ok;
+  }
+
+  function snapshot(deck = getWorkingDeck()) {
+    return {
+      mode: deck?.mode || 'normal',
+      contents: { main: deck?.main || deck?.contents?.main || {}, resource: deck?.resource || deck?.contents?.resource || {} },
+      casualPool: deck?.inventory || deck?.casualPool || {},
+      packsOpened: deck?.packsOpened || 0,
+      catalogSha: deck?.catalogSha || null,
+    };
+  }
+
+  function cacheAccount() {
+    const id = accountId();
+    if (id === activeAccountId) return;
+    activeCloudId = null;
+    activeLocalId = null;
+    selected = null;
+    editor.hidden = true;
+    emptySelection.hidden = false;
+    activeAccountId = id;
+    cloudDecks = [];
+    if (!id) {
+      emitActiveDeck();
+      return;
+    }
+    const cached = readAccountDeckState(id, localStorage);
+    if (cached.failed) status.textContent = 'Could not read cached account decks.';
+    cloudDecks = cached.decks || [];
+    emitActiveDeck();
+  }
+
+  function allItems() {
+    return [
+      ...(activeAccountId ? [] : localDecks.map(deck => ({ ...deck, source: 'device' }))),
+      ...cloudDecks.map(deck => ({ ...cloudLocal(deck), source: 'account' })),
+    ];
+  }
+
+  function currentSelectedValue() {
+    if (!selected) return null;
+    if (selected.source === 'account') return cloudDecks.find(item => item.id === selected.id) || null;
+    if (selected.source === 'device') return localDecks.find(item => item.id === selected.id) || null;
+    return selected;
+  }
+
+  function cardMeta(path) {
+    return cardsByPath?.get(path) || null;
+  }
+
+  function cardLabel(path) {
+    return cardMeta(path)?.name || fallbackCardName(path);
+  }
+
+  function coverUrl(deck) {
+    return artworkByPath?.get(deck.cover || Object.keys(deck.contents?.main || {})[0] || Object.keys(deck.contents?.resource || {})[0]);
+  }
+
+  function deckOrgans(main) {
+    const used = new Set();
+    for (const [path, count] of Object.entries(main || {})) {
+      if (!count) continue;
+      const card = cardMeta(path);
+      if (!card) continue;
+      if (RESOURCES.includes(card.group)) used.add(card.group);
+      for (const r of RESOURCES) {
+        if (card.cost?.[r]) used.add(r);
+      }
+    }
+    return RESOURCES.filter(r => used.has(r));
+  }
+
+  function getShareUrl(value) {
+    if (!value) return '';
+    if (buildShareUrl) return buildShareUrl(value) || '';
+    return value.shareToken ? `${location.origin}/share/${value.shareToken}` : '';
+  }
+
+  function selectDeck(deck, { skipRender = false } = {}) {
+    selected = deck;
+    emptySelection.hidden = true;
+    moreMenu.open = false;
+    editorHeading.hidden = false;
+    resetCopied(copyLinkButton, 'Copy link');
+
+    const value = deck.source === 'account' ? cloudDecks.find(item => item.id === deck.id) : deck;
+    if (!value) return;
+
+    const isCloud = deck.source === 'account';
+
+    editorHeading.textContent = value.name || 'Untitled deck';
+
+    const main = value.contents?.main || {};
+    const resource = value.contents?.resource || {};
+    const mainCount = totalCards(main);
+    const resourceCount = totalCards(resource);
+
+    editorMeta.replaceChildren(
+      document.createTextNode(`${modeLabel(value.mode) || 'Constructed'} · ${mainCount} main, ${resourceCount} resource`),
+    );
+
+    const artUrl = coverUrl(value);
+    editorArt.hidden = !artUrl;
+    if (artUrl) {
+      editorArt.src = artUrl;
+      const coverPath = value.cover || Object.keys(main)[0] || Object.keys(resource)[0];
+      const coverCard = cardMeta(coverPath) || { name: value.name, url: artUrl };
+      editorArt.onclick = () => openCardPreview?.(coverCard);
+      attachPreview?.(editorArt, coverCard);
+    } else {
+      editorArt.removeAttribute('src');
+    }
+
+    renderDeckBreakdown(breakdownStrip, main, cardMeta, { packsOpened: value.packsOpened, mode: value.mode });
+
+    const trimmedDesc = (value.description || '').trim();
+    descView.hidden = !trimmedDesc;
+    descWrap.hidden = !trimmedDesc;
+    descView.textContent = trimmedDesc;
+
+    currentShareUrl = getShareUrl(value);
+    copyLinkButton.hidden = !currentShareUrl;
+
+    moreMenu.hidden = false;
+
+    renderDeckSections(cardsPreview, {
+      main,
+      resource,
+      cardMeta,
+      artworkByPath,
+      exportDeckSheet: exportDeckSheet
+        ? (sectionKey, target) => exportDeckSheet(sectionKey, target.contents)
+        : null,
+      getExportDeck: () => (selected?.source === 'account' ? cloudDecks.find(item => item.id === selected.id) : selected),
+      notify: toast,
+      attachPreview,
+      openCardPreview,
+      sectionHeadingTag: 'h4',
+    });
+    editor.hidden = false;
+    if (!skipRender) render();
+  }
+
+  async function openSelected() {
+    if (!selected) return;
+    const { id, source } = selected;
+    const value = source === 'account' ? cloudDecks.find(item => item.id === id) : selected;
+    if (!value) { toast('This deck is no longer available.', 'warning'); return; }
+    if (!await preserveWorking(value)) return;
+    const contents = value.contents || { main: {}, resource: {} };
+    const current = getWorkingDeck();
+    const poolMissing = value.mode === 'pack' && !Object.keys(value.casualPool || {}).length;
+    const keepCurrentPool = poolMissing && current?.mode === 'pack' && Object.keys(current.inventory || current.casualPool || {}).length;
+    activeCloudId = source === 'account' ? id : null;
+    activeLocalId = source === 'device' ? id : null;
+    const pool = keepCurrentPool ? (current.inventory || current.casualPool) : (value.casualPool || {});
+    applyWorkingDeck({
+      mode: value.mode, main: copy(contents.main || {}), resource: copy(contents.resource || {}),
+      inventory: copy(pool), casualPool: copy(pool), packsOpened: keepCurrentPool ? current.packsOpened || 0 : value.packsOpened || 0,
+      catalogSha: value.catalogSha,
+    });
+    emitActiveDeck();
+    const message = keepCurrentPool
+      ? `Opened ${value.name} (kept current pack pool).`
+      : poolMissing ? `Opened ${value.name} (no saved pack pool).` : `Opened ${value.name}.`;
+    if (onOpen) onOpen(message);
+    else toast(message, 'success');
+  }
+
+  // Resolves false when the user keeps their current builder deck instead.
+  async function preserveWorking(nextDeck) {
+    const current = getWorkingDeck();
+    if (!hasCards(current)) return true;
+    const value = snapshot(current);
+    const stable = stableDeckContents(value);
+    if (JSON.stringify(stable) === JSON.stringify(stableDeckContents(nextDeck))) return true;
+    if (!Object.keys(stable.contents.main).length && !Object.keys(stable.contents.resource).length && !Object.keys(stable.casualPool).length) return true;
+    if (activeAccountId) {
+      if (activeCloudId && cloudDecks.some(deck => deck.id === activeCloudId)) return true;
+      return confirmDialog({
+        title: 'Replace unsaved deck?',
+        message: 'Your current builder deck has unsaved changes.',
+        confirmLabel: 'Replace',
+        danger: true,
+      });
+    }
+    localDecks.unshift(createLocalDeck({ ...value, name: `Working copy · ${new Date().toLocaleString()}` }));
+    persistLocal('Previous deck saved.');
+    return true;
+  }
+
+  function render({ previewFirst = false } = {}) {
+    const items = allItems();
+    const distinctModes = new Set(items.map(deck => deck.mode)).size;
+
+    searchRow.hidden = items.length <= 1;
+    modePills.hidden = distinctModes <= 1 && activeModeFilter === 'all';
+    filters.hidden = searchRow.hidden && modePills.hidden;
+
+    subtitle.textContent = items.length ? `${items.length} ${items.length === 1 ? 'deck' : 'decks'}` : '';
+    emptyLibrary.hidden = Boolean(items.length);
+    workspace.hidden = !items.length;
+    if (!items.length) return;
+
+    const query = search.value.trim().toLocaleLowerCase();
+    const values = items.filter(deck => {
+      if (activeModeFilter !== 'all' && deck.mode !== activeModeFilter) return false;
+      return `${deck.name} ${deck.description || ''}`.toLocaleLowerCase().includes(query);
+    });
+    values.sort(sort.value === 'name'
+      ? (a, b) => a.name.localeCompare(b.name)
+      : (a, b) => updatedMs(b.updatedAt) - updatedMs(a.updatedAt));
+
+    if (previewFirst && !selected && values.length) {
+      selectDeck(values[0]);
+      return;
+    }
+
+    rows.replaceChildren();
+    if (!values.length) {
+      rows.append(h('p', {
+        className: 'deck-library__no-results',
+        text: 'No decks match your filters.',
+      }));
+      return;
+    }
+
+    for (const deck of values) {
+      const isSelected = selected?.id === deck.id && selected?.source === deck.source;
+      const row = h('button', { type: 'button', className: `deck-library__row${isSelected ? ' is-selected' : ''}` });
+      const src = coverUrl(deck);
+      if (src) {
+        row.append(h('img', { className: 'deck-library__row-thumb', src, alt: '', loading: 'lazy' }));
+      } else {
+        row.append(h('span', { className: 'deck-library__row-thumb deck-library__row-thumb--empty', 'aria-hidden': 'true' }));
+      }
+
+      const mainTotal = totalCards(deck.contents?.main);
+      const resourceTotal = totalCards(deck.contents?.resource);
+
+
+      const topRow = h('span', { className: 'deck-library__row-top' }, [
+        h('span', { className: 'deck-library__row-title', text: deck.name || 'Untitled deck' }),
+      ]);
+
+      const metaRow = h('span', { className: 'deck-library__row-meta-row' });
+      const organs = deckOrgans(deck.contents?.main);
+      if (organs.length) {
+        metaRow.append(h('span', { className: 'deck-library__row-organs', 'aria-hidden': 'true' },
+          organs.map(r => h('img', { src: `/tokens/${r.toLowerCase()}.png`, alt: '' }))));
+      }
+      metaRow.append(h('span', { className: 'deck-library__row-meta', text: `${modeLabel(deck.mode) || 'Constructed'} · ${mainTotal}/${resourceTotal}` }));
+
+
+      row.append(h('span', { className: 'deck-library__row-copy' }, [topRow, metaRow]));
+      row.addEventListener('click', () => {
+        selectDeck(deck);
+        library.classList.add('is-showing-deck');
+        openButton.focus();
+      });
+      rows.append(row);
+    }
+  }
+
+  async function loadCloud() {
+    cacheAccount();
+    if (!activeAccountId) return;
+    try {
+      const requestedAccount = activeAccountId;
+      let after = null;
+      const loaded = [];
+      do {
+        const query = new URLSearchParams();
+        if (after) query.set('after', after);
+        const qs = query.toString();
+        const response = await fetchAccount(`/api/decks${qs ? `?${qs}` : ''}`);
+        loaded.push(...(response.decks || []));
+        after = response.after || null;
+      } while (after);
+      if (requestedAccount !== activeAccountId) return;
+      cloudDecks = loaded;
+      persistAccount();
+      status.textContent = '';
+      if (selected?.source === 'account') {
+        const refreshed = cloudDecks.find(item => item.id === selected.id);
+        if (refreshed) selectDeck({ ...cloudLocal(refreshed), source: 'account' }, { skipRender: true });
+        else {
+          selected = null;
+          editor.hidden = true;
+          emptySelection.hidden = false;
+          library.classList.remove('is-showing-deck');
+        }
+      }
+    } catch {
+      status.textContent = 'Offline. Showing saved copy.';
+    }
+    emitActiveDeck();
+    render();
+  }
+
+  async function deleteSelected() {
+    if (!selected) return;
+    const ok = await confirmDialog({
+      title: 'Delete deck',
+      message: `Delete "${selected.name}"?`,
+      warning: selected.source === 'account' ? 'This deletes the deck and its version history.' : "This can't be undone.",
+      confirmLabel: 'Delete',
+      danger: true,
+    });
+    if (!ok) return;
+    if (selected.source === 'account') {
+      try {
+        await fetchAccount(`/api/decks/${selected.id}`, { method: 'DELETE' });
+        cloudDecks = cloudDecks.filter(deck => deck.id !== selected.id);
+        if (activeCloudId === selected.id) activeCloudId = null;
+        persistAccount('Deck deleted.');
+      } catch (error) {
+        toast(error.message || 'Could not delete deck.', 'warning');
+        return;
+      }
+    } else {
+      localDecks = localDecks.filter(deck => deck.id !== selected.id);
+      if (activeLocalId === selected.id) activeLocalId = null;
+      persistLocal('Deck deleted.');
+    }
+    selected = null;
+    editor.hidden = true;
+    emptySelection.hidden = false;
+    library.classList.remove('is-showing-deck');
+    emitActiveDeck();
+    render();
+  }
+
+  async function updateActiveSaved() {
+    cacheAccount();
+    const working = getWorkingDeck();
+    if (!hasCards(working)) {
+      saveError.textContent = 'Add cards before saving.';
+      saveError.hidden = false;
+      return false;
+    }
+    const value = snapshot(working);
+    const nextName = newName.value.trim();
+    const nextDescription = newDescription.value.trim();
+
+    if (activeCloudId && activeAccountId) {
+      const deck = cloudDecks.find(item => item.id === activeCloudId);
+      if (deck && deck.mode === value.mode) {
+        const body = { ...value, name: nextName || deck.name, description: nextDescription, expectedRevision: deck.revision, operationKey: makeOperationKey('deck') };
+        try {
+          const response = await fetchAccount(`/api/decks/${deck.id}`, { method: 'PATCH', body });
+          Object.assign(deck, response.deck || response);
+          persistAccount('Deck updated.');
+          emitActiveDeck('synced');
+          if (library.isConnected) selectDeck({ ...cloudLocal(deck), source: 'account' });
+          return true;
+        } catch (error) {
+          saveError.textContent = error.message || 'Could not update deck.';
+          saveError.hidden = false;
+          return false;
+        }
+      }
+    }
+
+    if (activeLocalId) {
+      const deck = localDecks.find(item => item.id === activeLocalId);
+      if (deck && deck.mode === value.mode) {
+        deck.name = nextName || deck.name;
+        deck.description = nextDescription;
+        deck.contents = value.contents;
+        deck.casualPool = value.casualPool;
+        deck.packsOpened = value.packsOpened;
+        deck.catalogSha = value.catalogSha;
+        deck.updatedAt = new Date().toISOString();
+        if (!persistLocal('Deck updated.')) return false;
+        emitActiveDeck('device');
+        if (library.isConnected) selectDeck({ ...deck, source: 'device' });
+        return true;
+      }
+    }
+    return false;
+  }
+
+  async function saveCurrent() {
+    cacheAccount();
+    const working = getWorkingDeck();
+    if (!hasCards(working)) {
+      saveError.textContent = 'Add cards before saving.';
+      saveError.hidden = false;
+      return false;
+    }
+    const deck = createLocalDeck({
+      ...snapshot(working),
+      name: newName.value.trim() || 'Untitled deck',
+      description: newDescription.value.trim(),
+    });
+    if (!activeAccountId) {
+      localDecks.unshift(deck);
+      if (!persistLocal('Deck saved.')) {
+        localDecks.shift();
+        return false;
+      }
+      activeCloudId = null;
+      activeLocalId = deck.id;
+      newName.value = '';
+      newDescription.value = '';
+      emitActiveDeck('device');
+      if (library.isConnected) selectDeck({ ...deck, source: 'device' });
+      else render();
+      return true;
+    }
+    const body = { ...deckBody(deck), operationKey: makeOperationKey('deck') };
+    try {
+      const response = await fetchAccount('/api/decks', { method: 'POST', body });
+      const created = response.deck || response;
+      cloudDecks.unshift(created);
+      activeCloudId = created.id;
+      activeLocalId = null;
+      newName.value = '';
+      newDescription.value = '';
+      persistAccount('Deck saved.');
+      emitActiveDeck('synced');
+      if (library.isConnected) selectDeck({ ...cloudLocal(created), source: 'account' });
+      else render();
+      return true;
+    } catch (error) {
+      saveError.textContent = error.message || 'Could not save deck.';
+      saveError.hidden = false;
+      return false;
+    }
+  }
+
+  async function duplicateSelected() {
+    if (!selected || false) return;
+    const deck = selected.source === 'account' ? cloudDecks.find(value => value.id === selected.id) : selected;
+    if (!deck) return;
+    const name = `${deck.name} copy`.slice(0, 80);
+    if (selected.source !== 'account') {
+      const { id, cloudId, revision, ...data } = deck;
+      const copyDeck = createLocalDeck({ ...data, name });
+      localDecks.unshift(copyDeck);
+      persistLocal('Deck duplicated.');
+      selectDeck({ ...copyDeck, source: 'device' });
+      return;
+    }
+    try {
+      const response = await fetchAccount(`/api/decks/${deck.id}/copy`, { method: 'POST', body: { name, operationKey: makeOperationKey('deck') } });
+      const created = response.deck || response;
+      cloudDecks.unshift(created);
+      persistAccount('Deck duplicated.');
+      selectDeck({ ...cloudLocal(created), source: 'account' });
+    } catch (error) {
+      toast(error.message || 'Could not duplicate deck.', 'warning');
+    }
+  }
+
+  function trackWorkingDeck(state = getWorkingDeck()) {
+    const value = snapshot(state);
+    if (activeLocalId) {
+      const local = localDecks.find(item => item.id === activeLocalId);
+      if (local && local.mode !== value.mode) activeLocalId = null;
+      emitActiveDeck();
+    }
+    if (!activeCloudId || !activeAccountId) return false;
+    const deck = cloudDecks.find(item => item.id === activeCloudId);
+    if (!deck || value.mode !== deck.mode) {
+      activeCloudId = null;
+      emitActiveDeck();
+      return false;
+    }
+    emitActiveDeck();
+    return false;
+  }
+
+  function detachActiveDeck() {
+    activeCloudId = null;
+    activeLocalId = null;
+    emitActiveDeck();
+  }
+
+  // Copies a shared or event deck into My Decks: the account when signed in,
+  // otherwise this device.
+  async function copyToLibrary(input) {
+    cacheAccount();
+    const deck = createLocalDeck({ ...input, id: undefined });
+    if (!activeAccountId) {
+      localDecks.unshift(deck);
+      if (!persistLocal('')) {
+        localDecks.shift();
+        throw new Error('Could not save on this device. Browser storage may be full.');
+      }
+      render();
+      return;
+    }
+    const response = await fetchAccount('/api/decks', { method: 'POST', body: { ...deckBody(deck), operationKey: makeOperationKey('deck') } });
+    const created = response.deck || response;
+    cloudDecks = [created, ...cloudDecks.filter(item => item.id !== created.id)];
+    persistAccount();
+    render();
+  }
+
+  function getSavedDecks() {
+    if (activeAccountId) return cloudDecks.map(deck => ({ ...cloudLocal(deck), source: 'account' }));
+    return localDecks.map(deck => ({ ...deck, source: 'device' }));
+  }
+
+  openButton.addEventListener('click', openSelected);
+  copyLinkButton.addEventListener('click', async () => {
+    if (!currentShareUrl) return;
+    if (await copyText(currentShareUrl)) {
+      flashCopied(copyLinkButton, 'Copy link', { label: 'Copied', duration: 1500 });
+      toast('Link copied.', 'success');
+    } else {
+      toast('Could not copy link.', 'warning');
+    }
+  });
+
+  duplicateMenuBtn.addEventListener('click', () => { moreMenu.open = false; duplicateSelected(); });
+  deleteMenuBtn.addEventListener('click', () => { moreMenu.open = false; deleteSelected(); });
+
+  document.addEventListener('click', event => {
+    if (moreMenu.open && !moreMenu.contains(event.target)) moreMenu.open = false;
+  });
+  moreMenu.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && moreMenu.open) {
+      moreMenu.open = false;
+      moreSummary.focus();
+    }
+  });
+
+  function showSave() {
+    cacheAccount();
+    saveError.hidden = true;
+    saveError.textContent = '';
+    const working = getWorkingDeck();
+    const mainCount = totalCards(working?.main);
+    const resourceCount = totalCards(working?.resource);
+    saveSummary.textContent = `${modeLabel(working?.mode) || 'Constructed'} · ${mainCount} main, ${resourceCount} resource`;
+
+    const activeDeck = activeCloudId
+      ? cloudDecks.find(d => d.id === activeCloudId)
+      : activeLocalId
+        ? localDecks.find(d => d.id === activeLocalId)
+        : null;
+    if (activeDeck && activeDeck.mode === (working?.mode || 'normal')) {
+      newName.value = activeDeck.name || '';
+      newDescription.value = activeDeck.description || '';
+      updateActiveButton.textContent = `Update "${activeDeck.name}"`;
+      updateActiveButton.hidden = false;
+    } else {
+      newName.value = '';
+      newDescription.value = '';
+      updateActiveButton.hidden = true;
+    }
+
+    saveDialog.showModal();
+    newName.focus();
+  }
+
+  cancelSave.addEventListener('click', () => saveDialog.close());
+  closeSaveX.addEventListener('click', () => saveDialog.close());
+  saveDialog.addEventListener('click', event => { if (event.target === saveDialog) saveDialog.close(); });
+
+  backToDecks.addEventListener('click', () => {
+    library.classList.remove('is-showing-deck');
+    rows.querySelector('.is-selected')?.focus();
+  });
+  newName.addEventListener('keydown', event => {
+    if (event.key === 'Enter') { event.preventDefault(); saveCurrentButton.click(); }
+  });
+  updateActiveButton.addEventListener('click', async () => {
+    updateActiveButton.disabled = true;
+    saveError.hidden = true;
+    saveError.textContent = '';
+    try {
+      if (await updateActiveSaved()) saveDialog.close();
+    } finally { updateActiveButton.disabled = false; }
+  });
+  saveCurrentButton.addEventListener('click', async () => {
+    saveCurrentButton.disabled = true;
+    saveError.hidden = true;
+    saveError.textContent = '';
+    try {
+      if (await saveCurrent()) saveDialog.close();
+    } finally { saveCurrentButton.disabled = false; }
+  });
+
+  search.addEventListener('input', render);
+  sort.addEventListener('change', render);
+
+  async function showPage(page) {
+    cacheAccount();
+    status.textContent = '';
+    library.classList.remove('is-showing-deck');
+    page.append(library);
+    render();
+    await loadCloud();
+    render({ previewFirst: matchMedia('(min-width: 761px)').matches });
+  }
+
+  document.addEventListener('atlas-account-change', () => { cacheAccount(); render(); });
+  cacheAccount();
+  render();
+  return {
+    showSave,
+    showPage,
+    refresh: loadCloud,
+    trackWorkingDeck,
+    syncPending: async () => {},
+    prepareSignout: async () => true,
+    saveCurrent,
+    copyToLibrary,
+    detachActiveDeck,
+    getSavedDecks,
+    getActiveShareInfo,
+    preserveWorking,
+    clearAccountCache: id => clearAccountDeckCache(id, localStorage),
+    get decks() { return localDecks; },
+  };
+}
