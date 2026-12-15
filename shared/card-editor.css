@@ -199,3 +199,217 @@
   color: var(--text);
 }
 
+.card-editor-dropzone {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: .55rem;
+  padding: .9rem;
+  border: 1.5px dashed var(--border);
+  border-radius: var(--radius-md);
+  background: rgba(0, 0, 0, 0.22);
+  text-align: center;
+  cursor: pointer;
+  transition: border-color var(--transition), background var(--transition);
+}
+
+.card-editor-dropzone:hover,
+.card-editor-dropzone.is-dragover {
+  border-color: var(--accent-hover);
+  background: var(--accent-soft);
+}
+
+.card-editor-dropzone:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.card-editor-art {
+  width: 100%;
+  max-width: 16rem;
+  aspect-ratio: 5 / 7;
+  object-fit: cover;
+  border-radius: var(--card-art-radius);
+}
+
+.card-editor-art:not([src]), .card-editor-art[src=""] { display: none; }
+
+.card-editor-dropzone-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: .35rem .75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface2);
+  color: var(--text);
+  font-size: .8rem;
+  font-weight: 500;
+}
+
+.card-editor-dropzone-copy { font-size: .76rem; color: var(--muted); }
+.card-editor-art-filename { font-size: .76rem; color: var(--accent-hover); overflow-wrap: anywhere; }
+.card-editor-art-filename:empty { display: none; }
+
+.card-editor-preview-box {
+  display: grid;
+  gap: .5rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+
+.card-editor-preview-name { font-family: "Outfit", system-ui, sans-serif; font-weight: 700; font-size: 1rem; color: var(--text); }
+.card-editor-preview-type { font-size: .78rem; color: var(--muted); }
+.card-editor-preview-cost { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.card-editor-preview-stats { display: flex; gap: 1rem; font-size: .84rem; color: var(--text); }
+.card-editor-preview-ability { font-size: .8rem; line-height: 1.5; color: var(--text); white-space: pre-line; }
+.card-editor-preview-ability .rtoken,
+.card-editor-preview-cost .rtoken { height: 1.15em; vertical-align: -0.18em; }
+
+.card-editor-metadata-heading { margin: 0 0 .5rem; font-size: 1.05rem; }
+.card-editor-fields,
+.card-editor-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem .8rem; }
+.card-editor-field:has(input[name="path"]) { grid-column: 1 / -1; }
+
+.card-editor-field { display: grid; min-width: 0; gap: .25rem; margin: 0; font-size: .81rem; color: var(--muted); }
+.card-editor-field :is(input, select, textarea) {
+  width: 100%;
+  min-width: 0;
+  background: var(--bg);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.card-editor-gameplay {
+  display: grid;
+  gap: .85rem;
+  border-top: 1px solid var(--border);
+  padding-top: 1rem;
+}
+
+.card-editor-resources,
+.card-editor-costs {
+  margin: 0;
+  padding: .75rem .85rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.card-editor-resources legend,
+.card-editor-costs legend { color: var(--muted); font-size: .8rem; padding: 0 .35rem; }
+
+.card-editor-resources { display: flex; flex-wrap: wrap; gap: .45rem; }
+
+.card-editor-check {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  padding: .35rem .65rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: rgba(0, 0, 0, 0.25);
+  color: var(--muted);
+  font-size: .8rem;
+  cursor: pointer;
+}
+
+.card-editor-check:has(input:checked) {
+  border-color: var(--accent-hover);
+  background: var(--accent-dim);
+  color: var(--text);
+}
+
+.card-editor-check img { width: 15px; height: 15px; object-fit: contain; }
+.card-editor-check input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+
+.card-editor-costs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(5rem, 1fr));
+  gap: .5rem;
+}
+
+.card-editor-cost-label {
+  display: flex;
+  align-items: center;
+  gap: .3rem;
+}
+
+.card-editor-cost-label img { width: 14px; height: 14px; object-fit: contain; }
+
+.card-editor-ability-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .35rem;
+  margin-bottom: .35rem;
+}
+
+.card-editor-ability-toolbar small { color: var(--muted); font-size: .74rem; margin-right: .2rem; }
+.card-editor-organ-insert { display: inline-flex; align-items: center; gap: .25rem; }
+.card-editor-organ-insert img { width: 13px; height: 13px; object-fit: contain; }
+
+.card-editor-form textarea { resize: vertical; width: 100%; }
+
+.card-editor-sticky-footer {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .6rem 1rem;
+  padding: .9rem 0 0;
+  border-top: 1px solid var(--border);
+}
+
+.card-editor-form-status { margin: 0; color: var(--muted); font-size: .84rem; }
+.card-editor-form-status[data-state="dirty"],
+.card-editor-form-status[data-state="warning"] { color: var(--warning); }
+.card-editor-form-status[data-state="error"],
+.card-editor-form-status[data-state="conflict"] { color: var(--danger); }
+.card-editor-form-status[data-state="success"] { color: var(--success); }
+
+.card-editor-destructive-actions,
+.card-editor-restore {
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--border);
+  padding-top: 1rem;
+}
+
+.card-editor-restore summary { cursor: pointer; color: var(--text); font-weight: 500; }
+.card-editor-restore > :not(summary) { margin-top: .7rem; }
+
+.card-editor-bulk:not([hidden]) {
+  display: grid;
+  gap: .85rem;
+}
+
+.card-editor-bulk-plan { list-style: none; padding: 0; margin: 0; display: grid; gap: .45rem; }
+.card-editor-bulk-plan-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: .65rem;
+  padding: .45rem .6rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: rgba(0, 0, 0, 0.25);
+}
+
+@media (max-width: 960px) {
+  .card-editor-form { grid-template-columns: minmax(0, 1fr); }
+  .card-editor-side-col { grid-column: 1; grid-row: 1; }
+  .card-editor-main-col { grid-column: 1; }
+}
+
+@media (max-width: 800px) {
+  .card-editor-layout { grid-template-columns: 1fr; }
+  .card-editor-list { max-height: 18rem; }
+  .card-editor-layout.is-editing .card-editor-results,
+  .card-editor-layout:not(.is-editing) .card-editor-workspace { display: none; }
+  .card-editor-back { display: inline-flex; margin-bottom: .75rem; }
+}
+
+@media (max-width: 560px) {
+  .card-editor-fields,
+  .card-editor-stats,
+  .card-editor-bulk-plan-row { grid-template-columns: 1fr; }
+}
