@@ -622,3 +622,308 @@ body > header:has(#atlas-menu[open]) { z-index: 95; }
 
 #discord-signin:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
 
+.atlas-panel.shared-deck {
+  max-width: 56rem;
+}
+
+.shared-deck__card {
+  display: grid;
+  gap: 1.15rem;
+  padding: 1.35rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.shared-deck__hero {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 1.2rem;
+  align-items: start;
+}
+
+.shared-deck__hero--no-art { grid-template-columns: minmax(0, 1fr); }
+
+.shared-deck__art {
+  width: clamp(96px, 12vw, 134px);
+  aspect-ratio: 5 / 7;
+  object-fit: cover;
+  border-radius: var(--card-art-radius);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  cursor: pointer;
+}
+
+.shared-deck__hero-info {
+  display: grid;
+  gap: .45rem;
+  min-width: 0;
+}
+
+.shared-deck__author {
+  margin: 0;
+  font-size: .78rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.shared-deck__heading {
+  margin: 0;
+  font: 600 clamp(1.35rem, 2.8vw, 1.8rem)/1.15 "Outfit", system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+
+.shared-deck__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .45rem;
+  font-size: .84rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.shared-deck__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .45rem;
+  margin-top: .25rem;
+}
+
+.shared-deck__actions .atlas-primary {
+  padding-inline: 1rem;
+  min-height: 38px;
+}
+
+.shared-deck__actions a.atlas-ghost {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: .42rem .75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  text-decoration: none;
+  font-size: .84rem;
+}
+
+.shared-deck__status {
+  margin: .15rem 0 0;
+  font-size: .82rem;
+  color: var(--danger);
+}
+.shared-deck__status:empty { display: none; }
+
+.shared-deck__loading,
+.shared-deck__error {
+  margin: 0;
+  font-size: .9rem;
+}
+
+.shared-deck__desc {
+  margin: 0;
+  padding: .65rem .85rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.025);
+  font-size: .86rem;
+  line-height: 1.5;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.deck-view__breakdown {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem .65rem;
+}
+
+.deck-view__breakdown-stat {
+  font-size: .78rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.deck-view__sections {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.1rem;
+}
+
+.deck-view__section {
+  min-width: 0;
+  padding: .85rem 0 0;
+  border-top: 1px solid var(--border);
+}
+
+.deck-view__section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  margin-bottom: .6rem;
+}
+
+.deck-view__section :is(h3, h4) {
+  display: flex;
+  align-items: baseline;
+  gap: .45rem;
+  margin: 0;
+  font-size: .94rem;
+  color: var(--text);
+}
+
+.deck-view__section-count {
+  font-size: .8rem;
+  font-weight: 500;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.deck-view__ttsim-btn {
+  min-height: 28px;
+  padding: .2rem .55rem;
+  font-size: .76rem;
+}
+
+.deck-view__ttsim-link {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  margin-bottom: .6rem;
+}
+
+.deck-view__ttsim-link input {
+  flex: 1;
+  min-width: 0;
+  min-height: 30px;
+  font-size: .78rem;
+  background: rgba(0, 0, 0, 0.3);
+}
+
+.deck-view__ttsim-link button {
+  min-height: 30px;
+  padding: .2rem .6rem;
+  font-size: .76rem;
+}
+
+.deck-view__empty {
+  font-size: .84rem;
+  color: var(--muted);
+}
+
+.deck-view__section ul { list-style: none; margin: 0; padding: 0; }
+
+.deck-view__card-row {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  padding: .42rem .35rem;
+  border-top: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.deck-view__card-row:hover { background: rgba(255, 255, 255, 0.04); }
+
+.deck-view__card-thumb {
+  width: 32px;
+  aspect-ratio: 5 / 7;
+  object-fit: cover;
+  border-radius: var(--card-art-radius);
+  flex: none;
+}
+
+.deck-view__card-info {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: .1rem;
+}
+
+.deck-view__card-name {
+  font-size: .84rem;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.deck-view__card-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  font-size: .72rem;
+  color: var(--muted);
+}
+
+.deck-view__card-meta img { width: 12px; height: 12px; object-fit: contain; }
+
+.deck-view__card-count {
+  color: var(--accent-hover);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+@media (max-width: 900px) {
+  .deck-view__sections { grid-template-columns: 1fr; }
+}
+
+.atlas-deck-sections {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.25rem;
+  margin-bottom: 1rem;
+}
+
+.atlas-deck-section {
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  padding: .85rem 0 0;
+}
+
+.atlas-deck-section h3 {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin: 0 0 .7rem;
+  font-size: 1rem;
+}
+
+.atlas-deck-section-count {
+  font-size: .82rem;
+  font-weight: 500;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.atlas-deck-section ul { list-style: none; padding: 0; margin: 0; }
+
+.atlas-deck-card-row {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  padding: .42rem .35rem;
+  border-top: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.atlas-deck-card-row:hover { background: rgba(255, 255, 255, 0.04); }
+
+.atlas-deck-card-row img {
+  width: 32px;
+  aspect-ratio: 5 / 7;
+  object-fit: cover;
+  border-radius: var(--card-art-radius);
+  flex: none;
+}
+
+.atlas-deck-card-name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: .86rem; }
+.atlas-deck-card-count { color: var(--accent-hover); font-weight: 700; font-variant-numeric: tabular-nums; }
+.atlas-deck-diff { font-size: .72rem; font-weight: 600; padding: .1rem .4rem; border-radius: var(--radius-full); }
+.atlas-deck-diff[data-sign="pos"] { background: rgba(52, 211, 153, 0.14); color: var(--success); }
+.atlas-deck-diff[data-sign="neg"] { background: rgba(248, 113, 113, 0.14); color: var(--danger); }
+
