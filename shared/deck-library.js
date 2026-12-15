@@ -12,7 +12,7 @@ import {
   resetCopied,
   totalCards,
 } from './dom.js';
-import { clearAccountDeckCache, createLocalDeck, readAccountDeckState, readLocalDecks, safeLocalStorage, stableDeckContents, writeAccountDeckState, writeLocalDecks } from './local-decks.js';
+import { clearAccountDeckCache, createLocalDeck, importKey, readAccountDeckState, readLocalDecks, safeLocalStorage, stableDeckContents, writeAccountDeckState, writeLocalDecks } from './local-decks.js';
 import { confirmDialog } from './ui-dialogs.js';
 
 const copy = value => JSON.parse(JSON.stringify(value));
@@ -25,6 +25,8 @@ const deckBody = deck => ({
   name: deck.name, mode: deck.mode, description: deck.description || '', cover: deck.cover || null, contents: deck.contents,
   casualPool: deck.casualPool || {}, packsOpened: deck.packsOpened || 0, catalogSha: deck.catalogSha || null,
 });
+const retryLater = error => !error.status || error.status >= 500 || [401, 403, 408, 429].includes(error.status);
+
 function updatedMs(value) {
   if (typeof value === 'number') return Number.isFinite(value) ? (value < 1e12 ? value * 1000 : value) : 0;
   const text = String(value || '').trim();
@@ -113,6 +115,17 @@ export function mountDeckLibrary({
   const heroInfo = h('div', { className: 'deck-library__hero-info' }, [heroTitleRow, editorMeta, breakdownStrip, heroActions]);
   const deckHero = h('div', { className: 'deck-library__hero' }, [editorArt, heroInfo]);
 
+  const conflictCopy = h('p', { text: '' });
+  const conflictDiff = h('ul', { className: 'deck-library__conflict-diff' });
+  const copyConflictButton = h('button', { type: 'button', className: 'atlas-primary', text: 'Save as new deck' });
+  const discardConflictButton = h('button', { type: 'button', className: 'atlas-danger-ghost', text: 'Discard' });
+  const conflictCard = h('section', { className: 'deck-library__conflict-card', hidden: '' }, [
+    h('strong', { text: 'Sync conflict' }),
+    conflictCopy,
+    conflictDiff,
+    h('div', { className: 'atlas-actions' }, [copyConflictButton, discardConflictButton]),
+  ]);
+
   const descView = h('div', { className: 'deck-library__desc', role: 'button', tabindex: '0', 'aria-label': 'Deck description' });
   const descInput = h('textarea', { className: 'deck-library__desc-input', rows: '3', maxlength: '2000', placeholder: 'Add a description…', 'aria-label': 'Deck description' });
   const descCancelBtn = h('button', { type: 'button', className: 'atlas-ghost', text: 'Cancel' });
@@ -123,7 +136,7 @@ export function mountDeckLibrary({
 
   const cardsPreview = h('div', { className: 'deck-view__sections' });
 
-  editor.append(deckHero, descWrap, cardsPreview);
+  editor.append(deckHero, conflictCard, descWrap, cardsPreview);
 
   const emptySelection = h('div', { className: 'deck-library__empty-selection' }, [
     h('strong', { text: 'Select a deck' }),
@@ -193,12 +206,14 @@ export function mountDeckLibrary({
 
   let localDecks = readLocalDecks(localStorage).decks;
   let cloudDecks = [];
-
+  let pending = [];
+  let conflicts = [];
   let selected = null;
   let activeCloudId = null;
   let activeLocalId = null;
   let activeAccountId = null;
-
+  let syncTimer = null;
+  let importing = null;
   let currentShareUrl = '';
   let editingName = false;
   let editingDesc = false;
@@ -216,10 +231,12 @@ export function mountDeckLibrary({
     if (activeCloudId && activeAccountId) {
       const deck = cloudDecks.find(item => item.id === activeCloudId);
       if (!deck) { onActiveDeckChange(null); return; }
+      const hasConflict = conflicts.some(c => c.deckId === deck.id);
+      const isPending = pending.some(item => item.deckId === deck.id);
       const current = snapshot();
       const dirty = JSON.stringify(stableDeckContents(current))
         !== JSON.stringify(stableDeckContents(deck));
-      const syncState = syncOverride || (dirty ? 'unsaved' : 'synced');
+      const syncState = syncOverride || (hasConflict ? 'conflict' : isPending ? 'pending' : dirty ? 'unsaved' : 'synced');
       onActiveDeckChange({ id: deck.id, source: 'account', name: deck.name, syncState });
       return;
     }
@@ -239,11 +256,13 @@ export function mountDeckLibrary({
     if (activeCloudId && activeAccountId) {
       const deck = cloudDecks.find(item => item.id === activeCloudId);
       if (!deck) return null;
+      const hasConflict = conflicts.some(c => c.deckId === deck.id);
+      const isPending = pending.some(item => item.deckId === deck.id);
       const dirty = JSON.stringify(stableDeckContents(snapshot()))
         !== JSON.stringify(stableDeckContents(deck));
       return {
         deck: { ...cloudLocal(deck), source: 'account' },
-        synced: Boolean(deck.shareToken) && !dirty,
+        synced: Boolean(deck.shareToken) && !hasConflict && !isPending && !dirty,
       };
     }
     if (activeLocalId) {
@@ -263,7 +282,7 @@ export function mountDeckLibrary({
 
   function persistAccount(message = '', tone = 'success') {
     if (!activeAccountId) return false;
-    const result = writeAccountDeckState(activeAccountId, { decks: cloudDecks, pending: [], conflicts: [] }, localStorage);
+    const result = writeAccountDeckState(activeAccountId, { decks: cloudDecks, pending, conflicts }, localStorage);
     if (!result.ok) status.textContent = 'Could not cache decks locally.';
     else if (message) toast(message, tone);
     return result.ok;
@@ -289,6 +308,8 @@ export function mountDeckLibrary({
     emptySelection.hidden = false;
     activeAccountId = id;
     cloudDecks = [];
+    pending = [];
+    conflicts = [];
     if (!id) {
       emitActiveDeck();
       return;
@@ -296,13 +317,17 @@ export function mountDeckLibrary({
     const cached = readAccountDeckState(id, localStorage);
     if (cached.failed) status.textContent = 'Could not read cached account decks.';
     cloudDecks = cached.decks || [];
+    pending = cached.pending || [];
+    conflicts = cached.conflicts || [];
     emitActiveDeck();
+    importGuestDecks();
   }
 
   function allItems() {
     return [
       ...(activeAccountId ? [] : localDecks.map(deck => ({ ...deck, source: 'device' }))),
       ...cloudDecks.map(deck => ({ ...cloudLocal(deck), source: 'account' })),
+      ...conflicts.map(deck => ({ ...deck, source: 'conflict' })),
     ];
   }
 
@@ -339,10 +364,26 @@ export function mountDeckLibrary({
     return RESOURCES.filter(r => used.has(r));
   }
 
-  function getShareUrl(value) {
-    if (!value) return '';
+  function getShareUrl(value, source) {
+    if (!value || source === 'conflict') return '';
     if (buildShareUrl) return buildShareUrl(value) || '';
     return value.shareToken ? `${location.origin}/share/${value.shareToken}` : '';
+  }
+
+  function renderConflictDiff(conflictDeck) {
+    conflictDiff.replaceChildren();
+    const cloudDeck = cloudDecks.find(d => conflictDeck.id.includes(d.id) || d.name === conflictDeck.name);
+    if (!cloudDeck) return;
+    for (const [label, section] of [['Main', 'main'], ['Resource', 'resource']]) {
+      const localMap = conflictDeck.contents?.[section] || {};
+      const cloudMap = cloudDeck.contents?.[section] || {};
+      const keys = new Set([...Object.keys(localMap), ...Object.keys(cloudMap)]);
+      for (const key of keys) {
+        const a = Number(localMap[key] || 0);
+        const b = Number(cloudMap[key] || 0);
+        if (a !== b) conflictDiff.append(h('li', { text: `${label}: ${cardLabel(key)} (${a} local, ${b} saved)` }));
+      }
+    }
   }
 
   function selectDeck(deck, { skipRender = false } = {}) {
@@ -359,13 +400,21 @@ export function mountDeckLibrary({
     const value = deck.source === 'account' ? cloudDecks.find(item => item.id === deck.id) : deck;
     if (!value) return;
 
+    const isConflict = deck.source === 'conflict';
     const isCloud = deck.source === 'account';
+    const isPending = isCloud && pending.some(item => item.deckId === value.id);
 
     editorHeading.textContent = value.name || 'Untitled deck';
-    editorHeading.classList.add('is-editable');
-    editorHeading.tabIndex = 0;
-    editorHeading.title = 'Click to rename';
-    editorHeading.setAttribute('role', 'button');
+    editorHeading.classList.toggle('is-editable', !isConflict);
+    if (isConflict) {
+      editorHeading.removeAttribute('tabindex');
+      editorHeading.removeAttribute('title');
+      editorHeading.removeAttribute('role');
+    } else {
+      editorHeading.tabIndex = 0;
+      editorHeading.title = 'Click to rename';
+      editorHeading.setAttribute('role', 'button');
+    }
 
     const main = value.contents?.main || {};
     const resource = value.contents?.resource || {};
@@ -375,6 +424,8 @@ export function mountDeckLibrary({
     editorMeta.replaceChildren(
       document.createTextNode(`${modeLabel(value.mode) || 'Constructed'} · ${mainCount} main, ${resourceCount} resource`),
     );
+    if (isConflict) editorMeta.append(h('span', { className: 'atlas-pill', 'data-tone': 'danger', text: 'Conflict' }));
+    else if (isPending) editorMeta.append(h('span', { className: 'atlas-pill', 'data-tone': 'warning', text: 'Sync pending' }));
 
     const artUrl = coverUrl(value);
     editorArt.hidden = !artUrl;
@@ -390,20 +441,32 @@ export function mountDeckLibrary({
 
     renderDeckBreakdown(breakdownStrip, main, cardMeta, { packsOpened: value.packsOpened, mode: value.mode });
 
+    conflictCard.hidden = !isConflict;
+    if (isConflict) {
+      conflictCopy.textContent = value.conflictMessage || 'Updated on another device before your local edits synced.';
+      renderConflictDiff(value);
+    }
+
     const trimmedDesc = (value.description || '').trim();
-    descView.hidden = false;
-    descWrap.hidden = false;
+    descView.hidden = isConflict && !trimmedDesc;
+    descWrap.hidden = isConflict && !trimmedDesc;
     descView.textContent = trimmedDesc || 'Add a description…';
     descView.classList.toggle('is-placeholder', !trimmedDesc);
-    descView.classList.add('is-editable');
-    descView.setAttribute('role', 'button');
-    descView.tabIndex = 0;
-    descView.title = trimmedDesc ? 'Click to edit description' : 'Add a description';
+    descView.classList.toggle('is-editable', !isConflict);
+    if (isConflict) {
+      descView.removeAttribute('role');
+      descView.removeAttribute('tabindex');
+      descView.removeAttribute('title');
+    } else {
+      descView.setAttribute('role', 'button');
+      descView.tabIndex = 0;
+      descView.title = trimmedDesc ? 'Click to edit description' : 'Add a description';
+    }
 
-    currentShareUrl = getShareUrl(value);
+    currentShareUrl = getShareUrl(value, deck.source);
     copyLinkButton.hidden = !currentShareUrl;
 
-    moreMenu.hidden = false;
+    moreMenu.hidden = isConflict;
     coverMenuBtn.hidden = !mainCount && !resourceCount;
     versionsMenuBtn.hidden = !isCloud;
 
@@ -426,7 +489,7 @@ export function mountDeckLibrary({
   }
 
   function startNameEdit() {
-    if (!selected || false || editingName) return;
+    if (!selected || selected.source === 'conflict' || editingName) return;
     editingName = true;
     nameInput.value = currentSelectedValue()?.name || editorHeading.textContent || '';
     editorHeading.hidden = true;
@@ -454,7 +517,7 @@ export function mountDeckLibrary({
   }
 
   function startDescEdit() {
-    if (!selected || false || editingDesc) return;
+    if (!selected || selected.source === 'conflict' || editingDesc) return;
     editingDesc = true;
     descInput.value = currentSelectedValue()?.description || '';
     descView.hidden = true;
@@ -481,7 +544,7 @@ export function mountDeckLibrary({
   }
 
   async function patchSelectedFields(partial) {
-    if (!selected || false) return false;
+    if (!selected || selected.source === 'conflict') return false;
     const isCloud = selected.source === 'account';
     const deck = isCloud ? cloudDecks.find(value => value.id === selected.id) : localDecks.find(value => value.id === selected.id);
     if (!deck) return false;
@@ -518,6 +581,13 @@ export function mountDeckLibrary({
       emitActiveDeck();
       return true;
     } catch (error) {
+      if (retryLater(error)) {
+        pending.push({ key: body.operationKey, kind: 'patch', deckId: deck.id, body, localDeck: { ...cloudLocal(deck), ...nextFields } });
+        persistAccount('Saved locally. Sync pending.', 'info');
+        selectDeck({ ...cloudLocal(deck), source: 'account' });
+        emitActiveDeck();
+        return true;
+      }
       toast(error.message || 'Could not update deck.', 'warning');
       selectDeck({ ...cloudLocal(deck), source: 'account' });
       return false;
@@ -525,7 +595,7 @@ export function mountDeckLibrary({
   }
 
   function openCoverDialog() {
-    if (!selected || false) return;
+    if (!selected || selected.source === 'conflict') return;
     const value = currentSelectedValue();
     if (!value) return;
     const main = value.contents?.main || {};
@@ -700,7 +770,7 @@ export function mountDeckLibrary({
 
       const mainTotal = totalCards(deck.contents?.main);
       const resourceTotal = totalCards(deck.contents?.resource);
-
+      const isPending = deck.source === 'account' && pending.some(item => item.deckId === deck.id);
 
       const topRow = h('span', { className: 'deck-library__row-top' }, [
         h('span', { className: 'deck-library__row-title', text: deck.name || 'Untitled deck' }),
@@ -714,6 +784,8 @@ export function mountDeckLibrary({
       }
       metaRow.append(h('span', { className: 'deck-library__row-meta', text: `${modeLabel(deck.mode) || 'Constructed'} · ${mainTotal}/${resourceTotal}` }));
 
+      if (deck.source === 'conflict') metaRow.append(h('span', { className: 'atlas-pill', 'data-tone': 'danger', text: 'Conflict' }));
+      else if (isPending) metaRow.append(h('span', { className: 'atlas-pill', 'data-tone': 'warning', text: 'Sync pending' }));
 
       row.append(h('span', { className: 'deck-library__row-copy' }, [topRow, metaRow]));
       row.addEventListener('click', () => {
@@ -728,6 +800,7 @@ export function mountDeckLibrary({
   async function loadCloud() {
     cacheAccount();
     if (!activeAccountId) return;
+    await importing;
     try {
       const requestedAccount = activeAccountId;
       let after = null;
@@ -743,7 +816,8 @@ export function mountDeckLibrary({
       if (requestedAccount !== activeAccountId) return;
       cloudDecks = loaded;
       persistAccount();
-      status.textContent = '';
+      await flushPending();
+      if (!pending.length && !conflicts.length) status.textContent = '';
       if (selected?.source === 'account') {
         const refreshed = cloudDecks.find(item => item.id === selected.id);
         if (refreshed) selectDeck({ ...cloudLocal(refreshed), source: 'account' }, { skipRender: true });
@@ -761,13 +835,40 @@ export function mountDeckLibrary({
     render();
   }
 
+  async function flushPending() {
+    for (const item of [...pending]) {
+      try {
+        let result;
+        if (item.kind === 'create') result = await fetchAccount('/api/decks', { method: 'POST', body: item.body });
+        else result = await fetchAccount(`/api/decks/${item.deckId}`, { method: 'PATCH', body: item.body });
+        const deck = result.deck || result;
+        cloudDecks = [deck, ...cloudDecks.filter(value => value.id !== deck.id)];
+        pending = pending.filter(value => value.key !== item.key);
+        for (const newer of pending.filter(value => value.kind === 'patch' && value.deckId === deck.id)) {
+          newer.body.expectedRevision = deck.revision;
+        }
+      } catch (error) {
+        if (/changed elsewhere|revision|conflict/i.test(error.message || '')) {
+          if (error.data?.current) cloudDecks = [error.data.current, ...cloudDecks.filter(deck => deck.id !== error.data.current.id)];
+          const latest = [...pending].reverse().find(value => value.kind === 'patch' && value.deckId === item.deckId) || item;
+          conflicts.push({ ...latest.localDeck, id: `conflict-${latest.key}`, deckId: item.deckId, source: 'conflict', pendingKey: latest.key, conflictMessage: error.message });
+          pending = pending.filter(value => !(value.kind === 'patch' && value.deckId === item.deckId));
+        }
+        break;
+      }
+    }
+    persistAccount();
+    emitActiveDeck();
+  }
+
   async function deleteSelected() {
     if (!selected) return;
+    const isConflict = selected.source === 'conflict';
     const ok = await confirmDialog({
-      title: 'Delete deck',
-      message: `Delete "${selected.name}"?`,
-      warning: selected.source === 'account' ? 'This deletes the deck and its version history.' : "This can't be undone.",
-      confirmLabel: 'Delete',
+      title: isConflict ? 'Discard conflict?' : 'Delete deck',
+      message: isConflict ? `Discard local changes for "${selected.name}"?` : `Delete "${selected.name}"?`,
+      warning: isConflict ? '' : selected.source === 'account' ? 'This deletes the deck and its version history.' : "This can't be undone.",
+      confirmLabel: isConflict ? 'Discard' : 'Delete',
       danger: true,
     });
     if (!ok) return;
@@ -781,6 +882,9 @@ export function mountDeckLibrary({
         toast(error.message || 'Could not delete deck.', 'warning');
         return;
       }
+    } else if (selected.source === 'conflict') {
+      conflicts = conflicts.filter(deck => deck.id !== selected.id);
+      persistAccount('Conflict discarded.', 'info');
     } else {
       localDecks = localDecks.filter(deck => deck.id !== selected.id);
       if (activeLocalId === selected.id) activeLocalId = null;
@@ -792,6 +896,26 @@ export function mountDeckLibrary({
     library.classList.remove('is-showing-deck');
     emitActiveDeck();
     render();
+  }
+
+  async function saveConflictCopy() {
+    if (!selected || selected.source !== 'conflict') return;
+    const local = selected;
+    const body = {
+      mode: local.mode, name: `${local.name} (copy)`.slice(0, 80), description: local.description || '', contents: local.contents,
+      casualPool: local.casualPool, packsOpened: local.packsOpened || 0, catalogSha: local.catalogSha, operationKey: makeOperationKey('deck'),
+      importKey: importKey(activeAccountId, local.id),
+    };
+    try {
+      const response = await fetchAccount('/api/decks', { method: 'POST', body });
+      const created = response.deck || response;
+      cloudDecks = [created, ...cloudDecks.filter(deck => deck.id !== created.id)];
+      conflicts = conflicts.filter(deck => deck.id !== local.id);
+      persistAccount('Saved as a new deck.');
+      selectDeck({ ...cloudLocal(created), source: 'account' });
+    } catch (error) {
+      toast(error.message || 'Could not save conflict copy.', 'warning');
+    }
   }
 
   async function restoreVersion(deck, revision) {
@@ -823,6 +947,37 @@ export function mountDeckLibrary({
     }
   }
 
+  // Guest decks move to the account the first time someone signs in on this
+  // device. The import key makes retries return the deck created earlier.
+  function importGuestDecks() {
+    const owner = activeAccountId;
+    const decks = [...localDecks];
+    if (!owner || !decks.length || importing) return importing;
+    importing = (async () => {
+      const moved = new Set();
+      for (const deck of decks) {
+        const key = importKey(owner, deck.id);
+        try {
+          const response = await fetchAccount('/api/decks', { method: 'POST', body: { ...deckBody(deck), operationKey: makeOperationKey('deck'), importKey: key } });
+          if (activeAccountId !== owner) return;
+          const created = response.deck || response;
+          cloudDecks = [created, ...cloudDecks.filter(item => item.id !== created.id)];
+          moved.add(deck.id);
+        } catch (error) {
+          if (activeAccountId !== owner || retryLater(error)) break;
+        }
+      }
+      if (!moved.size || activeAccountId !== owner) return;
+      localDecks = localDecks.filter(deck => !moved.has(deck.id));
+      persistLocal('');
+      persistAccount();
+      toast(`Synced ${moved.size} local ${moved.size === 1 ? 'deck' : 'decks'} to your account.`, 'success');
+      emitActiveDeck();
+      render();
+    })().finally(() => { importing = null; });
+    return importing;
+  }
+
   async function updateActiveSaved() {
     cacheAccount();
     const working = getWorkingDeck();
@@ -847,6 +1002,13 @@ export function mountDeckLibrary({
           if (library.isConnected) selectDeck({ ...cloudLocal(deck), source: 'account' });
           return true;
         } catch (error) {
+          if (retryLater(error)) {
+            pending.push({ key: body.operationKey, kind: 'patch', deckId: deck.id, body, localDeck: { ...cloudLocal(deck), ...value, name: body.name, description: nextDescription } });
+            persistAccount('Saved locally. Sync pending.', 'info');
+            emitActiveDeck('pending');
+            render();
+            return true;
+          }
           saveError.textContent = error.message || 'Could not update deck.';
           saveError.hidden = false;
           return false;
@@ -916,6 +1078,15 @@ export function mountDeckLibrary({
       else render();
       return true;
     } catch (error) {
+      if (retryLater(error)) {
+        pending.push({ key: body.operationKey, kind: 'create', body, localDeck: deck });
+        newName.value = '';
+        newDescription.value = '';
+        persistAccount('Saved locally. Sync pending.', 'info');
+        emitActiveDeck('pending');
+        render();
+        return true;
+      }
       saveError.textContent = error.message || 'Could not save deck.';
       saveError.hidden = false;
       return false;
@@ -923,7 +1094,7 @@ export function mountDeckLibrary({
   }
 
   async function duplicateSelected() {
-    if (!selected || false) return;
+    if (!selected || selected.source === 'conflict') return;
     const deck = selected.source === 'account' ? cloudDecks.find(value => value.id === selected.id) : selected;
     if (!deck) return;
     const name = `${deck.name} copy`.slice(0, 80);
@@ -946,6 +1117,19 @@ export function mountDeckLibrary({
     }
   }
 
+  async function prepareSignout() {
+    await flushPending();
+    if (!pending.length && !conflicts.length) return true;
+    status.textContent = 'Sync pending changes and resolve conflicts before signing out.';
+    if (!library.isConnected) {
+      location.assign('/decks?sync=pending');
+    } else {
+      status.scrollIntoView({ block: 'nearest' });
+      render();
+    }
+    return false;
+  }
+
   function trackWorkingDeck(state = getWorkingDeck()) {
     const value = snapshot(state);
     if (activeLocalId) {
@@ -954,14 +1138,27 @@ export function mountDeckLibrary({
       emitActiveDeck();
     }
     if (!activeCloudId || !activeAccountId) return false;
-    const deck = cloudDecks.find(item => item.id === activeCloudId);
-    if (!deck || value.mode !== deck.mode) {
+    const deck = cloudDecks.find(value => value.id === activeCloudId);
+    if (!deck) return false;
+    if (value.mode !== deck.mode) {
       activeCloudId = null;
       emitActiveDeck();
       return false;
     }
-    emitActiveDeck();
-    return false;
+    const current = stableDeckContents(value);
+    const saved = stableDeckContents(deck);
+    if (JSON.stringify(current) === JSON.stringify(saved)) {
+      emitActiveDeck();
+      return false;
+    }
+    const body = { ...value, expectedRevision: deck.revision, operationKey: makeOperationKey('deck') };
+    pending = pending.filter(item => !(item.kind === 'patch' && item.deckId === deck.id));
+    pending.push({ key: body.operationKey, kind: 'patch', deckId: deck.id, body, localDeck: { ...cloudLocal(deck), ...value } });
+    persistAccount();
+    emitActiveDeck('saving');
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(() => { flushPending().then(() => { emitActiveDeck(); render(); }); }, 700);
+    return true;
   }
 
   function detachActiveDeck() {
@@ -1058,6 +1255,9 @@ export function mountDeckLibrary({
   versionsMenuBtn.addEventListener('click', () => { moreMenu.open = false; openVersionsDialog(); });
   deleteMenuBtn.addEventListener('click', () => { moreMenu.open = false; deleteSelected(); });
 
+  copyConflictButton.addEventListener('click', saveConflictCopy);
+  discardConflictButton.addEventListener('click', deleteSelected);
+
   document.addEventListener('click', event => {
     if (moreMenu.open && !moreMenu.contains(event.target)) moreMenu.open = false;
   });
@@ -1141,6 +1341,10 @@ export function mountDeckLibrary({
     status.textContent = '';
     library.classList.remove('is-showing-deck');
     page.append(library);
+    if (new URLSearchParams(location.search).get('sync') === 'pending') {
+      status.textContent = 'Sync pending changes and resolve conflicts before signing out.';
+      history.replaceState(null, '', '/decks');
+    }
     render();
     await loadCloud();
     render({ previewFirst: matchMedia('(min-width: 761px)').matches });
@@ -1154,8 +1358,8 @@ export function mountDeckLibrary({
     showPage,
     refresh: loadCloud,
     trackWorkingDeck,
-    syncPending: async () => {},
-    prepareSignout: async () => true,
+    syncPending: flushPending,
+    prepareSignout,
     saveCurrent,
     copyToLibrary,
     detachActiveDeck,
