@@ -16,6 +16,12 @@ const W = D.width, H = D.height, CW = D.cardWidth, CH = D.cardHeight;
 // Clear the pouch's bounding sphere for every possible rotation.
 export const PACK_BACKDROP_Z = -4;
 
+export async function nextPackFrom({ getNextPack, factory }) {
+  const pack = getNextPack ? await getNextPack() : factory(true);
+  if (!Array.isArray(pack) || pack.length !== 12) throw new Error('Next pack unavailable. Refresh and try again.');
+  return pack;
+}
+
 function cardShape(w, h, r) {
   const s = new THREE.Shape(),
     x = -w / 2,
@@ -55,9 +61,10 @@ export function cardExitPosition(camera, root, card, direction) {
 }
 
 export class PackScene {
-  constructor(container, { makePack, onState, onError, canOpen = () => true }) {
+  constructor(container, { makePack, initialPack, getNextPack, onState, onError, canOpen = () => true }) {
     this.container = container;
     this.factory = makePack;
+    this.getNextPack = getNextPack;
     this.canOpen = canOpen;
     this.onState = onState;
     this.onError = onError;
@@ -92,7 +99,7 @@ export class PackScene {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.domElement.setAttribute(
       "aria-label",
-      "Foil pack. Drag the top seal to open. Tap or swipe a card to advance; use Inspect for details.",
+      "Foil pack. Drag the top seal to open.",
     );
     this.renderer.domElement.setAttribute("role", "img");
     container.append(this.renderer.domElement);
@@ -107,7 +114,7 @@ export class PackScene {
     this.makeTable();
     this.makeWrapper();
     // Pack assets are preloaded before the scene is created.
-    this.buildCards(this.factory());
+    this.buildCards(initialPack || this.factory());
 
     this.resize();
     this.resizeObserver = new ResizeObserver(() => this.resize());
@@ -445,7 +452,7 @@ export class PackScene {
     this.phase = phase;
     this.container.dataset.phase = phase;
     this.renderer.domElement.setAttribute('aria-label', phase === 'browsing'
-      ? `${this.pack[this.index].name}. Drag the background or right-drag the cards to rotate the stack. Tap or swipe a card to advance. Use Inspect for details.`
+      ? `${this.pack[this.index].name}. Tap or swipe a card to advance.`
       : 'Foil pack. Drag the top seal to open, or drag the body to rotate.');
     this.onState({
       phase,
@@ -546,7 +553,7 @@ export class PackScene {
     if (this.phase !== 'summary' || !this.canOpen()) return;
     this.state('loading');
     try {
-      const pack = this.factory(true);
+      const pack = await nextPackFrom(this);
       await preloadCards(pack);
       this.index=0; this.tearProgress=0; this.extraction=0;
       this.gripRotation.set(0,0); this.tilt.set(0,0);
