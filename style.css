@@ -1343,6 +1343,9 @@ header h1 {
 }
 
 .toast {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
   padding: 10px 18px;
   border-radius: var(--radius-md);
   font-size: 0.8rem;
@@ -1355,6 +1358,22 @@ header h1 {
   pointer-events: auto;
   max-width: 90vw;
   text-align: center;
+}
+
+.toast-action {
+  padding: 3px 9px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-sm);
+  background: var(--accent-dim);
+  color: var(--accent-hover);
+  font: 600 0.75rem inherit;
+  cursor: pointer;
+}
+
+.toast-action:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
 }
 
 .toast.warning {
