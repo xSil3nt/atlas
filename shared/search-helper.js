@@ -1,4 +1,4 @@
-import { searchFields, searchResources, searchTokenAt } from "./card-search.js";
+import { searchFields, searchFlags, searchResources, searchStats, searchTokenAt, totalCardCost } from "./card-search.js";
 
 const filters = [
   ["type", "Card type"],
@@ -8,6 +8,8 @@ const filters = [
   ["subtype", "Subtype"],
   ["rarity", "Rarity"],
   ["artist", "Artist"],
+  ["is", "Property"],
+  ["in", "In deck"],
 ];
 
 const comparisons = [
@@ -45,7 +47,7 @@ function catalogValues(cards, field) {
   return [...unique.values()].sort((a, b) => a.localeCompare(b));
 }
 
-function getSuggestions(prefix, valuesFor, queryBefore, queryAfter, costLimit) {
+function getSuggestions(prefix, valuesFor, queryBefore, queryAfter, limits) {
   const negated = prefix.startsWith("-");
   const term = negated ? prefix.slice(1) : prefix;
   const scoped = term.match(/^([a-z]+):(.*)$/i);
@@ -58,6 +60,20 @@ function getSuggestions(prefix, valuesFor, queryBefore, queryAfter, costLimit) {
       empty: "Type a phrase to search",
       options: phrase ? [{ label: phrase, detail: "Use this phrase", insert: exclude + quote(phrase) + " " }] : [],
     }];
+  }
+  if (field === "is") {
+    const value = scoped[2].replace(/^"|"$/g, "").replace(/\\(["\\])/g, "$1").toLowerCase();
+    const options = searchFlags
+      .filter(flag => flag.includes(value))
+      .map(flag => ({ label: flag, insert: `${exclude}is:${flag} ` }));
+    return [{ label: "Property", options }];
+  }
+  if (field === "in") {
+    const value = scoped[2].replace(/^"|"$/g, "").replace(/\\(["\\])/g, "$1").toLowerCase();
+    const options = ["deck"]
+      .filter(item => item.includes(value))
+      .map(item => ({ label: item, insert: `${exclude}in:${item} ` }));
+    return [{ label: "In deck", options }];
   }
   if (field && Object.hasOwn(searchFields, field)) {
     const key = searchFields[field];
@@ -76,18 +92,21 @@ function getSuggestions(prefix, valuesFor, queryBefore, queryAfter, costLimit) {
     return [{ label, options }];
   }
 
-  const cost = term.match(/^([a-z]+)([<>=]*)(\d*)$/i);
-  const resource = cost && searchResources[cost[1].toLowerCase()];
-  if (resource && resourceNames.includes(resource)) {
-    const base = exclude + cost[1].toLowerCase();
-    const operator = cost[2];
-    const number = cost[3];
+  const numeric = term.match(/^([a-z]+)([<>=]*)(-?\d*)$/i);
+  const resource = numeric && searchResources[numeric[1].toLowerCase()];
+  const stat = !resource && numeric && searchStats[numeric[1].toLowerCase()];
+  if ((resource && resourceNames.includes(resource)) || stat) {
+    const base = exclude + numeric[1].toLowerCase();
+    const operator = numeric[2];
+    const number = numeric[3];
+    const label = resource ? resource + " cost" : (stat === "cost" ? "Total cost" : stat[0].toUpperCase() + stat.slice(1));
+    const maxLimit = resource ? limits.resourceCost : limits[stat];
     const options = comparisons.some(([value]) => value === operator)
-      ? [...new Set([...(number ? [Number(number)] : []), ...Array.from({ length: costLimit + 1 }, (_, i) => i)])]
+      ? [...new Set([...(number && number !== "-" ? [Number(number)] : []), ...Array.from({ length: maxLimit + 1 }, (_, i) => i)])]
         .filter(value => String(value).startsWith(number))
-        .map(value => ({ label: String(value), detail: resource + " cost", insert: base + operator + value + " " }))
-      : comparisons.map(([value, label]) => ({ label, detail: resource + " " + value, insert: base + value }));
-    return [{ label: resource + " cost", options }];
+        .map(value => ({ label: String(value), detail: label, insert: base + operator + value + " " }))
+      : comparisons.map(([value, compLabel]) => ({ label: compLabel, detail: (resource || stat) + " " + value, insert: base + value }));
+    return [{ label, options }];
   }
 
   const options = filters.map(([alias, label]) => {
@@ -97,6 +116,11 @@ function getSuggestions(prefix, valuesFor, queryBefore, queryAfter, costLimit) {
   const costs = resourceNames.map(name => ({
     label: name, icon: name.toLowerCase(), insert: exclude + name.toLowerCase(),
   }));
+  const stats = [
+    { label: "Total cost", detail: "cost", insert: exclude + "cost" },
+    { label: "Might", detail: "might", insert: exclude + "might" },
+    { label: "Vigor", detail: "vigor", insert: exclude + "vigor" },
+  ];
   const actions = [...operators]
     .filter(([symbol]) => !negated && ((symbol !== "AND" && symbol !== "OR") || queryBefore.trim()))
     .map(([symbol, label]) => ({
@@ -111,12 +135,13 @@ function getSuggestions(prefix, valuesFor, queryBefore, queryAfter, costLimit) {
   }
   const needle = term.toLowerCase();
   const matchesPrefix = option => option.label.toLowerCase().startsWith(needle) || option.detail?.startsWith(needle);
-  const matches = [...options, ...costs].some(matchesPrefix);
+  const matches = [...options, ...costs, ...stats].some(matchesPrefix);
   const narrow = list => matches ? list.filter(matchesPrefix) : list;
   const append = list => list.map(option => ({ ...option, append: !!term && !matches }));
   return [
     { label: "Filter cards", layout: "filters", options: append(narrow(options)) },
     { label: "Resource cost", layout: "resources", options: append(narrow(costs)) },
+    { label: "Stats & cost", layout: "filters", options: append(narrow(stats)) },
     { label: "Search options", layout: "filters", options: actions },
   ];
 }
@@ -136,7 +161,12 @@ export function mountSearchHelper(input, cards) {
   input.setAttribute("aria-controls", panel.id);
   input.setAttribute("aria-expanded", "false");
   input.autocomplete = "off";
-  const costLimit = Math.max(0, ...cards.flatMap(card => Object.values(card.cost ?? {})));
+  const limits = {
+    resourceCost: Math.max(0, ...cards.flatMap(card => Object.values(card.cost ?? {}))),
+    cost: Math.max(0, ...cards.map(totalCardCost)),
+    might: Math.max(0, ...cards.map(card => card.might ?? 0)),
+    vigor: Math.max(0, ...cards.map(card => card.vigor ?? 0)),
+  };
   const valuesByField = new Map();
   function valuesFor(field) {
     if (!valuesByField.has(field)) valuesByField.set(field, catalogValues(cards, field));
@@ -172,7 +202,7 @@ export function mountSearchHelper(input, cards) {
   function refresh() {
     const caret = input.selectionStart ?? input.value.length;
     token = searchTokenAt(input.value, caret);
-    const groups = getSuggestions(token.prefix, valuesFor, input.value.slice(0, caret), input.value.slice(caret), costLimit);
+    const groups = getSuggestions(token.prefix, valuesFor, input.value.slice(0, caret), input.value.slice(caret), limits);
     options = [];
     panel.replaceChildren();
     for (const { label, layout, options: groupOptions } of groups) {
@@ -197,7 +227,7 @@ export function mountSearchHelper(input, cards) {
         row.textContent = option.label;
         if (option.icon) {
           const icon = document.createElement("img");
-          icon.src = "tokens/" + option.icon + ".png";
+          icon.src = "/tokens/" + option.icon + ".png";
           icon.alt = "";
           row.prepend(icon);
         }
