@@ -1,5 +1,6 @@
 import { mountSearchHelper } from "./shared/search-helper.js";
 import { compileCardSearch } from './shared/card-search.js';
+import { availableSortsForMode, CARD_SORTS, CARD_SORT_DIRECTIONS, DEFAULT_DESCENDING_SORTS, sortCatalogCards } from './shared/card-sort.js';
 const mdiGraveStone = "M10,2H14C17.31,2 19,4.69 19,8V18.66C16.88,17.63 15.07,17 12,17C8.93,17 7.12,17.63 5,18.66V8C5,4.69 6.69,2 10,2M8,8V9.5H16V8H8M9,12V13.5H15V12H9M3,22V21.31C5.66,19.62 13.23,15.84 21,21.25V22H3Z";
 const mdiLightningBolt = "M11 15H6L13 1V9H18L11 23V15Z";
 import { resolveModeUrl } from './shared/modes.js';
@@ -16,15 +17,6 @@ const ATLAS_COLS = 10;
 const ATLAS_ROWS = 7;
 const MAX_COPIES = 3;
 const RESOURCE_MAX_PECULIAR = 3;
-
-const CARD_SORTS = { amount: "Amount", name: "Alphabetical", resource: "Resource", type: "Card type", cost: "Cost" };
-const CARD_SORT_DIRECTIONS = {
-  amount: ["high to low", "low to high"],
-  name: ["A to Z", "Z to A"],
-  resource: ["Blood first", "Blood last"],
-  type: ["A to Z", "Z to A"],
-  cost: ["high to low", "low to high"],
-};
 
 let allCards = null;
 let packsActive = false, packsController, packsLoading, catalogReady;
@@ -59,8 +51,18 @@ const modeMenu = mountModeMenu(document.getElementById('atlas-modes'), next => s
 let mode = entry.mode || 'normal', inventory = {}, packsOpened = 0, savedDecks = {normal: {}, pack: {}}, storageWarning = false, persistenceAvailable = true;
 let workingStorageKey = STORAGE_KEY, deckLibrary, openingDeck = false, cardsByPath = new Map();
 let tournamentContext = null, packsControllerSourceId = null;
-let cardSort = "amount";
+let cardSort = mode === 'pack' ? "amount" : "resource";
 let cardSortReversed = false;
+let updateSortControl = null;
+function syncSortForMode(previousMode, nextMode) {
+  if (nextMode !== 'pack' && cardSort === 'amount') {
+    cardSort = 'resource';
+    cardSortReversed = false;
+  } else if (nextMode === 'pack' && previousMode !== 'pack' && cardSort === 'resource' && !cardSortReversed) {
+    cardSort = 'amount';
+    cardSortReversed = false;
+  }
+}
 function maxLimitedPacks() { return tournamentContext ? tournamentContext.packCount : MAX_LIMITED_PACKS; }
 modeMenu.update(mode, false);
 function mainDeckSize() { return deckSizes(mode).main; }
@@ -113,7 +115,9 @@ function applyWorkingDeck(next) {
       const targetUrl = next.mode && next.mode !== 'normal' ? '/?mode=' + encodeURIComponent(next.mode) : '/';
       history.pushState(null, '', targetUrl);
     }
+    const prevMode = mode;
     setMode(next.mode, false);
+    syncSortForMode(prevMode, mode);
     if (mode === 'pack') {
       inventory = { ...next.inventory };
       packsOpened = next.packsOpened ?? 0;
@@ -172,10 +176,12 @@ function restoreWorkingState(account) {
   if (account?.id && !loaded.state && !loaded.failed) loaded = adoptGuestWorkingState() ?? loaded;
   if (loaded.failed) warnStorage();
   const saved = loaded.state;
+  const prevMode = mode;
   inventory = saved?.inventory ?? {};
   packsOpened = saved?.packsOpened ?? 0;
   savedDecks = saved?.decks ?? { normal: {}, pack: {}, anarchy: {} };
   mode = saved?.mode ?? 'normal';
+  syncSortForMode(prevMode, mode);
 }
 // First sign-in on this device: the guest builder deck moves to the account.
 function adoptGuestWorkingState() {
@@ -201,13 +207,17 @@ function renderMode() {
   document.querySelector('.packs-link')?.toggleAttribute('hidden', mode !== 'pack' || poolComplete);
   document.getElementById('copy-opened-pool').hidden = mode !== 'pack' || !poolComplete;
   document.getElementById('clear-packs-btn')?.toggleAttribute('hidden', mode !== 'pack' || Boolean(tournamentContext));
+  updateSortControl?.();
   modeMenu.update(mode, !!allCards);
 }
 function setMode(next, openPack = true) {
   if (tournamentContext) return;
   if (!modesEnabled || !allCards || !MODES.includes(next)) return;
   if (next !== mode) {
-    savedDecks[mode] = snapshot(); mode = next; restoreDeck(savedDecks[mode]);
+    const prevMode = mode;
+    savedDecks[mode] = snapshot(); mode = next;
+    syncSortForMode(prevMode, mode);
+    restoreDeck(savedDecks[mode]);
     clearAtlasLink(); hidePreview(); hoveredCard = null;
     renderMode(); renderGrid(); renderSidebar();
     const url = new URL(location.href); url.searchParams.delete('deck'); url.searchParams.delete('res');
@@ -389,7 +399,11 @@ async function loadCards() {
   if (modesEnabled) {
     await accountReady;
     restoreWorkingState(atlasAccount());
-    if (!document.body.dataset.atlasPage && entry.mode) mode = entry.mode;
+    if (!document.body.dataset.atlasPage && entry.mode) {
+      const prevMode = mode;
+      mode = entry.mode;
+      syncSortForMode(prevMode, mode);
+    }
     restoreDeck(savedDecks[mode]); renderMode();
   }
   renderFilterRow();
@@ -544,24 +558,37 @@ function wireCardSort(root) {
   const directionIcon = toggle.querySelector(".sort-direction");
   const menu = root.querySelector("#card-sort-menu");
   const options = [...menu.querySelectorAll("[data-sort]")];
+  const visibleOptions = () => options.filter(option => !option.hidden);
 
   function updateSelection() {
+    const allowed = new Set(availableSortsForMode(mode));
+    if (!allowed.has(cardSort)) {
+      cardSort = mode === "pack" ? "amount" : "resource";
+      cardSortReversed = false;
+    }
+    options.forEach(option => {
+      option.hidden = !allowed.has(option.dataset.sort);
+      option.setAttribute("aria-checked", String(option.dataset.sort === cardSort));
+    });
     const label = CARD_SORTS[cardSort];
     const [defaultDirection, reverseDirection] = CARD_SORT_DIRECTIONS[cardSort];
     const direction = cardSortReversed ? reverseDirection : defaultDirection;
-    const defaultDescending = cardSort === "amount" || cardSort === "cost";
+    const defaultDescending = DEFAULT_DESCENDING_SORTS.has(cardSort);
     directionIcon.classList.toggle("ascending", defaultDescending === cardSortReversed);
     toggle.querySelector("span").textContent = label;
     toggle.setAttribute("aria-label", `Sort cards: ${label}, ${direction}`);
-    options.forEach(option => option.setAttribute("aria-checked", String(option.dataset.sort === cardSort)));
   }
 
   function setOpen(open) {
     menu.hidden = !open;
     toggle.setAttribute("aria-expanded", String(open));
-    if (open) options.find(option => option.dataset.sort === cardSort).focus();
+    if (open) {
+      const active = visibleOptions().find(option => option.dataset.sort === cardSort) || visibleOptions()[0];
+      active?.focus();
+    }
   }
 
+  updateSortControl = updateSelection;
   updateSelection();
   toggle.addEventListener("click", () => setOpen(menu.hidden));
   root.addEventListener("focusout", event => {
@@ -569,7 +596,7 @@ function wireCardSort(root) {
   });
   menu.addEventListener("click", event => {
     const option = event.target.closest("[data-sort]");
-    if (!option) return;
+    if (!option || option.hidden) return;
     cardSortReversed = option.dataset.sort === cardSort && !cardSortReversed;
     cardSort = option.dataset.sort;
     updateSelection();
@@ -578,8 +605,9 @@ function wireCardSort(root) {
     renderGrid();
   });
   root.addEventListener("keydown", event => {
-    const index = options.indexOf(document.activeElement);
-    const last = options.length - 1;
+    const shown = visibleOptions();
+    const index = shown.indexOf(document.activeElement);
+    const last = shown.length - 1;
     switch (event.key) {
       case "Escape":
         if (menu.hidden) return;
@@ -589,13 +617,13 @@ function wireCardSort(root) {
       case "ArrowDown":
       case "ArrowUp": {
         if (menu.hidden) setOpen(true);
-        else options[(index + (event.key === "ArrowDown" ? 1 : last)) % options.length].focus();
+        else shown[(index + (event.key === "ArrowDown" ? 1 : last)) % shown.length]?.focus();
         break;
       }
       case "Home":
       case "End":
         if (menu.hidden) return;
-        options[event.key === "Home" ? 0 : last].focus();
+        shown[event.key === "Home" ? 0 : last]?.focus();
         break;
       default: return;
     }
@@ -663,37 +691,6 @@ function matchesFilter(card) {
   return filterMatch;
 }
 
-function resourceSortRank(card) {
-  if (card.resources?.length > 1) return RESOURCES.length;
-  const index = RESOURCES.indexOf(card.resources?.[0]);
-  return index === -1 ? RESOURCES.length + 1 : index;
-}
-
-function totalOrganCost(card) {
-  return Object.values(card.cost ?? {}).reduce((total, amount) => total + amount, 0);
-}
-
-function sortLimitedCards(cards) {
-  if (mode !== "pack") return;
-
-  cards.sort((a, b) => {
-    let order = 0;
-    switch (cardSort) {
-      case "amount": {
-        const aCopies = owned(a);
-        const bCopies = owned(b);
-        order = aCopies === bCopies ? 0 : aCopies > bCopies ? -1 : 1;
-        break;
-      }
-      case "resource": order = resourceSortRank(a) - resourceSortRank(b); break;
-      case "type": order = (a.type ?? "").localeCompare(b.type ?? ""); break;
-      case "cost": order = totalOrganCost(b) - totalOrganCost(a); break;
-    }
-    order ||= a.name.localeCompare(b.name);
-    return cardSortReversed ? -order : order;
-  });
-}
-
 function renderGrid() {
   const grid = document.getElementById("grid");
   grid.innerHTML = "";
@@ -704,8 +701,8 @@ function renderGrid() {
   }
 
   const allMainCards = MAIN_GROUPS.flatMap(folder => allCards.decks[folder] ?? []);
-  const cards = allMainCards.filter(c => owned(c) > 0).filter(matchesFilter);
-  sortLimitedCards(cards);
+  const filtered = allMainCards.filter(c => owned(c) > 0).filter(matchesFilter);
+  const cards = sortCatalogCards(filtered, { sort: cardSort, reversed: cardSortReversed, getOwned: owned });
 
   updateResultsCount(cards.length);
 
@@ -777,8 +774,10 @@ function renderResourceGrid(grid) {
     return;
   }
 
-  const filtered = isSearchActive() ? cards.filter(matchesFilter) : cards;
-  sortLimitedCards(filtered);
+  const filtered = sortCatalogCards(
+    isSearchActive() ? cards.filter(matchesFilter) : cards,
+    { sort: cardSort, reversed: cardSortReversed, getOwned: owned },
+  );
   updateResultsCount(filtered.length);
 
   if (!filtered.length) {
@@ -1698,7 +1697,9 @@ function enterTournamentMode({ event, me }) {
   syncHeaderRouteState('/');
   document.title = `${event.title} · Deckbuilder · Lifestitchr Atlas`;
 
+  const prevMode = mode;
   mode = event.mode;
+  syncSortForMode(prevMode, mode);
   inventory = event.mode === 'pack' ? { ...(me?.inventory || {}) } : {};
   packsOpened = event.mode === 'pack' ? (me?.packsOpened || 0) : 0;
 
@@ -1733,7 +1734,9 @@ function exitTournamentMode({ navigateBack = true } = {}) {
   const banner = document.getElementById('tournament-banner');
   if (banner) banner.hidden = true;
 
+  const prevMode = mode;
   mode = savedPersonal.mode;
+  syncSortForMode(prevMode, mode);
   inventory = { ...savedPersonal.inventory };
   packsOpened = savedPersonal.packsOpened;
   savedDecks = structuredClone(savedPersonal.savedDecks);
