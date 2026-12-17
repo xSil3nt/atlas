@@ -1169,7 +1169,7 @@ header h1 {
   border-top: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   background: rgba(0, 0, 0, 0.15);
 }
 
@@ -1235,7 +1235,15 @@ header h1 {
   font: inherit;
 }
 
-.sidebar-btn-row--primary > button { flex: 1; min-width: 0; }
+.sidebar-btn-row {
+  display: flex;
+  gap: 8px;
+}
+
+.sidebar-btn-row--primary > button {
+  flex: 1 1 0;
+  min-width: 0;
+}
 
 #save-current-deck {
   padding: 9px 12px;
@@ -1250,33 +1258,53 @@ header h1 {
 
 .sidebar-btn-row--secondary {
   flex-wrap: wrap;
-  gap: .4rem;
+  gap: 8px;
 }
 
-.sidebar-btn-row--secondary :is(#share-btn, #test-hand-btn, #clear-btn, #atlas-download) {
-  flex: none;
+.sidebar-btn-row--secondary > button {
+  flex: 1 1 0;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-height: 34px;
-  padding: .42rem .55rem;
+  padding: 6px 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: transparent;
-  font-size: .74rem;
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--muted);
+  font: 500 0.76rem/1 "Inter", system-ui, sans-serif;
   white-space: nowrap;
+  cursor: pointer;
+  transition: border-color var(--transition), color var(--transition), background var(--transition);
 }
 
-.sidebar-btn-row--secondary :is(#share-btn, #test-hand-btn):hover:not(:disabled) {
+.sidebar-btn-row--secondary > button[hidden] {
+  display: none !important;
+}
+
+.sidebar-btn-row--secondary > :is(#share-btn, #test-hand-btn, #atlas-download):hover:not(:disabled) {
   border-color: var(--accent);
   color: var(--accent-hover);
   background: var(--accent-dim);
 }
 
-.sidebar-btn-row--secondary #clear-btn {
-  margin-inline-start: auto;
+.sidebar-btn-row--secondary > #clear-btn:hover:not(:disabled) {
+  border-color: rgba(248, 113, 113, 0.55);
+  color: var(--danger);
+  background: rgba(248, 113, 113, 0.08);
 }
 
-.sidebar-btn-row {
-  display: flex;
-  gap: 8px;
+.sidebar-btn-row--secondary > button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.sidebar-btn-row--secondary > #atlas-download {
+  flex: 1 0 100%;
+  order: -1;
+  background: var(--surface2);
+  color: var(--text);
 }
 
 #atlas-link-row {
@@ -1303,10 +1331,6 @@ header h1 {
 }
 
 #atlas-link-copy,
-#atlas-download,
-#share-btn,
-#test-hand-btn,
-#clear-btn,
 #export-btn,
 #export-resource-btn {
   background: transparent;
@@ -1321,19 +1345,10 @@ header h1 {
   transition: all var(--transition);
 }
 
-#share-btn,
-#test-hand-btn { flex: 1; }
-#share-btn:hover:not(:disabled),
-#test-hand-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent-hover); background: var(--accent-dim); }
-#share-btn:disabled,
-#test-hand-btn:disabled,
-#clear-btn:disabled { opacity: .42; cursor: default; }
-#clear-btn:hover { border-color: var(--danger); color: var(--danger); background: rgba(248, 113, 113, 0.08); }
 #atlas-link-copy { padding: 7px 12px; font-size: 0.75rem; white-space: nowrap; }
 #atlas-link-copy:hover { border-color: var(--accent); color: var(--accent-hover); }
 
 #export-btn,
-#atlas-download,
 #export-resource-btn {
   flex: 1;
   background: var(--surface2);
@@ -1341,7 +1356,6 @@ header h1 {
 }
 
 #export-btn:hover:not(:disabled),
-#atlas-download:hover,
 #export-resource-btn:hover:not(:disabled) {
   background: var(--accent-dim);
   border-color: var(--accent);
@@ -1834,6 +1848,10 @@ header h1 {
 
   #sidebar-bottom {
     padding-bottom: max(14px, env(safe-area-inset-bottom, 0));
+  }
+
+  .sidebar-btn-row--secondary > button {
+    min-height: 38px;
   }
 
   @media (prefers-reduced-motion: reduce) {

@@ -1045,6 +1045,12 @@ function renderSidebar({persist = true} = {}) {
   if (shareBtn) shareBtn.disabled = emptyDeck;
   const testHandBtn = document.getElementById('test-hand-btn');
   if (testHandBtn) testHandBtn.disabled = emptyDeck;
+  const clearBtn = document.getElementById('clear-btn');
+  if (clearBtn) {
+    clearBtn.disabled = isResourceTab()
+      ? !Object.keys(resourceCounts).length
+      : !Object.keys(myDeck).length;
+  }
   renderStarters();
   if (persist) saveState();
   if (isResourceTab()) {
