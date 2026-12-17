@@ -7,7 +7,7 @@ import { mountModeMenu } from './shared/mode-menu.js';
 import { MODES, MAX_LIMITED_PACKS, STORAGE_KEY, identity, readState, limitDeck, grant, availableCopies } from './shared/inventory.js';
 import { deckSizes, deckCopyLimit } from './shared/deck-rules.js';
 import { MAIN_GROUPS, MAX_ATLAS_UPLOAD_BYTES, RESOURCES } from "./shared/catalog.js";
-import { copyText } from './shared/dom.js';
+import { copyText, modeLabel } from './shared/dom.js';
 import { mountDeckLibrary } from './shared/deck-library.js';
 import { accountReady, accountRequest, atlasAccount, setSignoutHandler } from './shared/account-menu.js';
 import { confirmDialog } from './shared/ui-dialogs.js';
@@ -123,8 +123,10 @@ if ((entry.legacy || entryUrl.pathname === '/') && (entryUrl.searchParams.has('d
 const modeMenu = mountModeMenu(document.getElementById('atlas-modes'), next => setMode(next));
 let mode = entry.mode || 'normal', inventory = {}, packsOpened = 0, savedDecks = {normal: {}, pack: {}}, storageWarning = false, persistenceAvailable = true;
 let workingStorageKey = STORAGE_KEY, deckLibrary, openingDeck = false, cardsByPath = new Map();
+let tournamentContext = null, packsControllerSourceId = null;
 let cardSort = "amount";
 let cardSortReversed = false;
+function maxLimitedPacks() { return tournamentContext ? tournamentContext.packCount : MAX_LIMITED_PACKS; }
 modeMenu.update(mode, false);
 function mainDeckSize() { return deckSizes(mode).main; }
 function resourceDeckSize() { return deckSizes(mode).resource; }
@@ -168,6 +170,7 @@ function updateActiveDeckBar(info) {
 }
 function applyWorkingDeck(next) {
   if (!allCards) throw Error('Catalog still loading.');
+  if (tournamentContext) exitTournamentMode({ navigateBack: false });
   const returnToBuilder = Boolean(document.body.dataset.atlasPage);
   openingDeck = true;
   try {
@@ -213,6 +216,13 @@ function getDeckCounts(value) {
   };
 }
 function saveState() {
+  if (tournamentContext) {
+    try {
+      sessionStorage.setItem(`atlas-tournament-draft:${tournamentContext.eventId}`, JSON.stringify(snapshot()));
+    } catch {}
+    renderTournamentBanner();
+    return;
+  }
   if (!modesEnabled || !allCards) return;
   savedDecks[mode] = snapshot();
   if (!openingDeck) deckLibrary?.trackWorkingDeck();
@@ -252,13 +262,14 @@ function warnStorage() {
 }
 function renderMode() {
   document.body.dataset.mode = mode;
-  const poolComplete = packsOpened >= MAX_LIMITED_PACKS;
+  const poolComplete = packsOpened >= maxLimitedPacks();
   document.querySelector('.packs-link')?.toggleAttribute('hidden', mode !== 'pack' || poolComplete);
   document.getElementById('copy-opened-pool').hidden = mode !== 'pack' || !poolComplete;
-  document.getElementById('clear-packs-btn')?.toggleAttribute('hidden', mode !== 'pack');
+  document.getElementById('clear-packs-btn')?.toggleAttribute('hidden', mode !== 'pack' || Boolean(tournamentContext));
   modeMenu.update(mode, !!allCards);
 }
 function setMode(next, openPack = true) {
+  if (tournamentContext) return;
   if (!modesEnabled || !allCards || !MODES.includes(next)) return;
   if (next !== mode) {
     savedDecks[mode] = snapshot(); mode = next; restoreDeck(savedDecks[mode]);
@@ -289,6 +300,7 @@ function clearPacks() {
 }
 
 function acquireCards(cards) {
+  if (tournamentContext) return true;
   if (packsOpened >= MAX_LIMITED_PACKS) return false;
   packsOpened++;
   inventory = grant(inventory, cards);
@@ -461,25 +473,33 @@ function setPacksVisible(visible) {
 }
 async function showPacks() {
   if (modesEnabled && !allCards) await catalogReady;
-  if (modesEnabled && mode !== 'pack') setMode('pack', false);
-  if (packsOpened >= MAX_LIMITED_PACKS) { switchTab(activeTab); return; }
+  if (!tournamentContext && modesEnabled && mode !== 'pack') setMode('pack', false);
+  if (packsOpened >= maxLimitedPacks()) { switchTab(activeTab); return; }
   closeDeckDrawer(); modeMenu.close(); hidePreview(); hoveredCard=null;
   setPacksVisible(true);
   if(location.hash!=='#packs')history.replaceState(null,'',location.pathname+location.search+'#packs');
+  const nextPackFn = tournamentContext?.mode === 'pack' ? tournamentContext.openPack : null;
+  const sourceId = tournamentContext?.mode === 'pack' ? tournamentContext.eventId : null;
   if(!packsLoading) {
+    packsControllerSourceId = sourceId;
     packsLoading=import('./packs/src/main.js').then(({mountPacks})=>{
       packsController=mountPacks(
         document.getElementById('packs-view'),
         catalogReady,
         acquireCards,
-        () => packsOpened < MAX_LIMITED_PACKS,
+        () => packsOpened < maxLimitedPacks(),
         attachPreviewListeners,
+        nextPackFn ? { getNextPack: nextPackFn } : {},
       );
       packsController.setActive(packsActive);
     }).catch(()=>{
       document.getElementById('packs-view').textContent='Couldn\'t load packs. Reload to try again.';
       packsLoading=null;
     });
+  } else if (packsControllerSourceId !== sourceId) {
+    packsControllerSourceId = sourceId;
+    await packsLoading;
+    if (packsController) await packsController.restart({ getNextPack: nextPackFn });
   }
   await packsLoading;
 }
@@ -1669,6 +1689,182 @@ async function openSharedInBuilder(shared) {
   showToast('Opened in deckbuilder', 'success');
 }
 
+function renderTournamentBanner() {
+  if (!tournamentContext) return;
+  const titleEl = document.getElementById('tournament-banner-title');
+  const modeEl = document.getElementById('tournament-banner-mode');
+  const metaEl = document.getElementById('tournament-banner-meta');
+  const submitBtn = document.getElementById('tournament-submit');
+  if (!titleEl || !modeEl || !metaEl || !submitBtn) return;
+
+  const sizes = deckSizes(tournamentContext.mode) || { main: 40, resource: 20 };
+  const mainCount = Object.values(myDeck).reduce((sum, entry) => sum + entry.count, 0);
+  const resCount = Object.values(resourceCounts).reduce((sum, count) => sum + count, 0);
+
+  titleEl.textContent = tournamentContext.title;
+  modeEl.textContent = modeLabel(tournamentContext.mode);
+  const parts = [];
+  if (tournamentContext.mode === 'pack') {
+    parts.push(`${packsOpened} / ${tournamentContext.packCount} packs opened`);
+  }
+  parts.push(`${mainCount}/${sizes.main} main`, `${resCount}/${sizes.resource} resource`);
+  metaEl.textContent = parts.join(' · ');
+
+  submitBtn.disabled = tournamentContext.submitting;
+  submitBtn.textContent = tournamentContext.submitting
+    ? 'Submitting…'
+    : tournamentContext.mode === 'pack'
+      ? 'Submit & lock deck'
+      : 'Submit deck';
+}
+
+function enterTournamentMode({ event, me }) {
+  if (!allCards) throw Error('Catalog still loading.');
+  const savedPersonal = tournamentContext?.savedPersonal ?? {
+    mode,
+    inventory: { ...inventory },
+    packsOpened,
+    myDeck: snapshot(),
+    savedDecks: structuredClone(savedDecks),
+    activeTab,
+  };
+
+  destroyAtlasPage?.();
+  destroyAtlasPage = null;
+  const page = document.getElementById('atlas-page');
+  page.replaceChildren();
+  page.hidden = true;
+  delete document.body.dataset.atlasPage;
+
+  const openPack = async () => {
+    const res = await accountRequest(`/api/events/${encodeURIComponent(event.id)}/packs/open`, {
+      method: 'POST',
+      body: {},
+    });
+    inventory = res.inventory || {};
+    packsOpened = res.packsOpened ?? (packsOpened + 1);
+    renderMode();
+    renderTournamentBanner();
+    renderGrid();
+    return res.pack;
+  };
+
+  tournamentContext = {
+    eventId: event.id,
+    title: event.title,
+    mode: event.mode,
+    packCount: event.packCount ?? 6,
+    savedPersonal,
+    openPack,
+    submitting: false,
+  };
+  document.body.dataset.tournament = 'true';
+  document.getElementById('tournament-banner').hidden = false;
+  syncHeaderRouteState('/');
+  document.title = `${event.title} · Deckbuilder · Lifestitchr Atlas`;
+
+  mode = event.mode;
+  inventory = event.mode === 'pack' ? { ...(me?.inventory || {}) } : {};
+  packsOpened = event.mode === 'pack' ? (me?.packsOpened || 0) : 0;
+
+  let draft = null;
+  try {
+    draft = JSON.parse(sessionStorage.getItem(`atlas-tournament-draft:${event.id}`) || 'null');
+  } catch {
+    draft = null;
+  }
+  const initialDeck = me?.deck || draft || { main: {}, resource: {} };
+  activeTab = 'All';
+  restoreDeck(initialDeck);
+  clearAtlasLink();
+  renderMode();
+  renderFilterRow();
+  renderGrid();
+  renderSidebar({ persist: false });
+  renderTournamentBanner();
+
+  if (event.mode === 'pack' && packsOpened === 0) {
+    showPacks();
+  } else if (packsActive) {
+    switchTab('All');
+  }
+}
+
+function exitTournamentMode({ navigateBack = true } = {}) {
+  if (!tournamentContext) return;
+  const { eventId, savedPersonal } = tournamentContext;
+  tournamentContext = null;
+  delete document.body.dataset.tournament;
+  const banner = document.getElementById('tournament-banner');
+  if (banner) banner.hidden = true;
+
+  mode = savedPersonal.mode;
+  inventory = { ...savedPersonal.inventory };
+  packsOpened = savedPersonal.packsOpened;
+  savedDecks = structuredClone(savedPersonal.savedDecks);
+  activeTab = savedPersonal.activeTab || 'All';
+
+  if (packsActive) setPacksVisible(false);
+  if (packsController && packsControllerSourceId !== null) {
+    packsControllerSourceId = null;
+    packsController.restart({ getNextPack: null });
+  }
+
+  restoreDeck(savedPersonal.myDeck);
+  clearAtlasLink();
+  renderMode();
+  renderFilterRow();
+  renderGrid();
+  renderSidebar({ persist: false });
+
+  if (navigateBack) {
+    navigateTo(`/events/${eventId}`);
+  }
+}
+
+async function submitTournamentDeck() {
+  if (!tournamentContext || tournamentContext.submitting) return;
+  const sizes = deckSizes(tournamentContext.mode) || { main: 40, resource: 20 };
+  const mainCount = Object.values(myDeck).reduce((sum, entry) => sum + entry.count, 0);
+  const resCount = Object.values(resourceCounts).reduce((sum, count) => sum + count, 0);
+  if (mainCount !== sizes.main || resCount !== sizes.resource) {
+    showWarning(`Deck needs ${sizes.main} main (now ${mainCount}) and ${sizes.resource} resource (now ${resCount}).`);
+    return;
+  }
+
+  if (tournamentContext.mode === 'pack') {
+    const left = tournamentContext.packCount - packsOpened;
+    const message = left > 0
+      ? `${left} unopened ${left === 1 ? 'pack' : 'packs'} left. Lock deck anyway?`
+      : `Lock this deck for ${tournamentContext.title}? It can't be edited after submitting.`;
+    const ok = await confirmDialog({
+      title: 'Submit & lock Limited deck',
+      message,
+      confirmLabel: 'Submit & lock',
+    });
+    if (!ok) return;
+  }
+
+  tournamentContext.submitting = true;
+  renderTournamentBanner();
+  try {
+    await accountRequest(`/api/events/${encodeURIComponent(tournamentContext.eventId)}/deck`, {
+      method: 'PUT',
+      body: { deck: snapshot() },
+    });
+    try { sessionStorage.removeItem(`atlas-tournament-draft:${tournamentContext.eventId}`); } catch {}
+    showToast('Deck submitted', 'success');
+    exitTournamentMode({ navigateBack: true });
+  } catch (error) {
+    showWarning(error.message || 'Could not submit tournament deck.');
+  } finally {
+    if (tournamentContext) {
+      tournamentContext.submitting = false;
+      renderTournamentBanner();
+    }
+  }
+}
+
 async function exportEventDeckSheet(catalog, section, deck, sheetPrefix = 'tournament') {
   const resource = section === 'resource';
   const cards = resource ? (catalog?.resources || []) : Object.values(catalog?.decks || {}).flat();
@@ -1694,9 +1890,9 @@ function syncHeaderRouteState(pathname = location.pathname) {
     if (active) el.setAttribute('aria-current', 'page');
     else el.removeAttribute('aria-current');
   };
-  setCurrent('atlas-back', !route);
+  setCurrent('atlas-back', !route && !tournamentContext);
   setCurrent('my-decks', route === 'decks');
-  setCurrent('atlas-events', route === 'events');
+  setCurrent('atlas-events', route === 'events' || Boolean(tournamentContext));
   setCurrent('cards-admin-link', pathname === '/admin/cards');
   setCurrent('accounts-admin-link', pathname === '/admin/accounts');
   const adminMenu = document.getElementById('atlas-menu');
@@ -1708,6 +1904,7 @@ function syncHeaderRouteState(pathname = location.pathname) {
 }
 
 function renderCurrentRoute(catalog) {
+  if (tournamentContext) exitTournamentMode({ navigateBack: false });
   destroyAtlasPage?.();
   destroyAtlasPage = null;
   const page = document.getElementById('atlas-page');
@@ -1756,6 +1953,27 @@ async function mountAtlasPage(catalog) {
     if (type === 'decks') {
       document.title = 'My Decks · Lifestitchr Atlas';
       await deckLibrary.showPage(page);
+      return;
+    }
+    if (type === 'events') {
+      document.title = 'Tournaments · Lifestitchr Atlas';
+      if (atlasAccount()) await deckLibrary?.refresh?.().catch(() => {});
+      const { mountEventDashboard } = await import('./shared/event-dashboard.js');
+      const dashboard = document.createElement('div');
+      page.append(dashboard);
+      const controller = mountEventDashboard(dashboard, {
+        catalog,
+        getSavedDecks: () => deckLibrary?.getSavedDecks?.() || [],
+        onBuildDeck: enterTournamentMode,
+        onExportDeck: (section, deck) => exportEventDeckSheet(catalog, section, deck),
+        onCopyDeck: async deck => {
+          await saveSharedDeck(deck);
+          showToast('Copied to My Decks', 'success');
+        },
+        attachPreview: attachPreviewListeners,
+        openCardPreview: showMobilePreview,
+      });
+      destroyAtlasPage = controller.destroy;
       return;
     }
     if (path === '/admin/cards') {
@@ -1847,6 +2065,7 @@ document.addEventListener("DOMContentLoaded", () => {
       showToast('Editing as an unsaved deck.', 'info');
     });
     document.addEventListener('atlas-account-change', event => {
+      if (tournamentContext) exitTournamentMode({ navigateBack: false });
       const nextKey = event.detail?.id ? `${STORAGE_KEY}:account:${event.detail.id}` : STORAGE_KEY;
       if (!allCards || workingStorageKey === nextKey) return;
       const previousKey = workingStorageKey;
@@ -1863,6 +2082,9 @@ document.addEventListener("DOMContentLoaded", () => {
     });
     mountAtlasPage(catalog);
   });
+  document.getElementById('tournament-submit')?.addEventListener('click', submitTournamentDeck);
+  document.getElementById('tournament-exit')?.addEventListener('click', () => exitTournamentMode({ navigateBack: true }));
+
   document.getElementById('save-current-deck').addEventListener('click', () => deckLibrary?.showSave());
   if(location.hash==='#packs' && document.getElementById('packs-view'))showPacks();
 
