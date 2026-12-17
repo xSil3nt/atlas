@@ -431,6 +431,57 @@
   color: var(--warning);
 }
 
+.event-bracket-slot.is-seed-draggable {
+  cursor: grab;
+  user-select: none;
+  border: 1px solid transparent;
+  transition: border-color var(--transition), background var(--transition), opacity var(--transition);
+}
+
+.event-bracket-slot.is-seed-draggable:hover {
+  border-color: var(--accent-border);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.event-bracket-slot.is-seed-draggable.is-dragging {
+  opacity: .35;
+  border-style: dashed;
+  border-color: var(--accent-border);
+}
+
+.event-bracket-slot.is-seed-draggable.is-swap-target {
+  border-color: var(--accent-hover);
+  background: var(--accent-dim);
+  box-shadow: 0 0 0 1px var(--accent-hover);
+}
+
+.event-bracket-slot__grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--muted2);
+  touch-action: none;
+  transition: color var(--transition);
+}
+
+.event-bracket-slot.is-seed-draggable:hover .event-bracket-slot__grip {
+  color: var(--text);
+}
+
+.event-dashboard__roster-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .35rem .75rem;
+}
+
+.event-dashboard__seed-hint {
+  font-size: .78rem;
+  color: var(--muted);
+}
+
 .event-dashboard__roster ul { list-style: none; padding: 0; margin: 0; }
 .event-dashboard__roster li {
   display: flex;
@@ -442,6 +493,64 @@
   overflow-wrap: anywhere;
 }
 
+.event-dashboard__roster li.is-draggable {
+  position: relative;
+  padding: .55rem .45rem;
+  border-radius: var(--radius-sm);
+  cursor: grab;
+  user-select: none;
+  transition: background var(--transition), opacity var(--transition);
+}
+
+.event-dashboard__roster li.is-draggable:hover {
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.event-dashboard__roster li.is-draggable.is-dragging {
+  opacity: .35;
+  background: var(--accent-soft);
+}
+
+.event-dashboard__roster li.is-drop-before::before,
+.event-dashboard__roster li.is-drop-after::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  border-radius: var(--radius-full);
+  background: var(--accent-hover);
+  box-shadow: 0 0 8px var(--accent-glow);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.event-dashboard__roster li.is-drop-before::before {
+  top: -1px;
+}
+
+.event-dashboard__roster li.is-drop-after::after {
+  bottom: -1px;
+}
+
+.event-dashboard__drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin-left: -.2rem;
+  flex: none;
+  color: var(--muted2);
+  cursor: grab;
+  touch-action: none;
+  transition: color var(--transition);
+}
+
+.event-dashboard__roster li.is-draggable:hover .event-dashboard__drag-handle {
+  color: var(--text);
+}
+
 .event-dashboard__seed {
   font-size: .78rem;
   font-weight: 600;
@@ -450,12 +559,48 @@
   font-variant-numeric: tabular-nums;
 }
 
+.event-dashboard__seed.is-target-changed {
+  color: var(--accent-hover);
+}
+
 .event-dashboard__entrant-name { flex: 1; min-width: 8rem; }
 
 .event-dashboard__roster-admin {
   display: inline-flex;
   align-items: center;
   gap: .3rem;
+}
+
+.event-dashboard__drag-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 200;
+  pointer-events: none;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  padding: .55rem .65rem;
+  border: 1px solid var(--accent-hover);
+  border-radius: var(--radius-sm);
+  background: var(--surface-solid);
+  color: var(--text);
+  box-shadow: var(--shadow-card);
+  font-size: .88rem;
+  opacity: .96;
+}
+
+.event-dashboard__drag-ghost--slot {
+  gap: .4rem;
+  padding: .3rem .45rem;
+  font-size: .82rem;
+}
+
+body.is-dragging-seeds,
+body.is-dragging-seeds * {
+  cursor: grabbing !important;
+  user-select: none !important;
 }
 
 .event-dashboard__empty {
@@ -545,4 +690,5 @@
   .event-dashboard__player-action > a,
   .event-dashboard__player-action > select { width: 100%; justify-content: center; }
   .event-dashboard__host-controls .is-destructive:not(:only-child) { margin-inline-start: 0; }
+  .event-dashboard__drag-handle { width: 34px; height: 34px; }
 }
