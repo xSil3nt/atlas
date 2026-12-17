@@ -518,6 +518,13 @@ async function showPacks() {
   if(location.hash!=='#packs')history.replaceState(null,'',location.pathname+location.search+'#packs');
   const nextPackFn = tournamentContext?.mode === 'pack' ? tournamentContext.openPack : null;
   const sourceId = tournamentContext?.mode === 'pack' ? tournamentContext.eventId : null;
+  const packOptions = {
+    getNextPack: nextPackFn,
+    getProgress: () => ({ opened: packsOpened, total: maxLimitedPacks() }),
+    getPool: () => ({ inventory, cardsByPath }),
+    onBuildDeck: () => switchTab('All'),
+    onCopyPool: copyOpenedPool,
+  };
   if(!packsLoading) {
     packsControllerSourceId = sourceId;
     packsLoading=import('./packs/src/main.js').then(({mountPacks})=>{
@@ -527,7 +534,7 @@ async function showPacks() {
         acquireCards,
         () => packsOpened < maxLimitedPacks(),
         attachPreviewListeners,
-        nextPackFn ? { getNextPack: nextPackFn } : {},
+        packOptions,
       );
       packsController.setActive(packsActive);
     }).catch(()=>{
@@ -537,7 +544,7 @@ async function showPacks() {
   } else if (packsControllerSourceId !== sourceId) {
     packsControllerSourceId = sourceId;
     await packsLoading;
-    if (packsController) await packsController.restart({ getNextPack: nextPackFn });
+    if (packsController) await packsController.restart(packOptions);
   }
   await packsLoading;
 }
