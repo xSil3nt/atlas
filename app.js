@@ -5,8 +5,12 @@ const mdiLightningBolt = "M11 15H6L13 1V9H18L11 23V15Z";
 import { resolveModeUrl } from './shared/modes.js';
 import { mountModeMenu } from './shared/mode-menu.js';
 import { MODES, MAX_LIMITED_PACKS, STORAGE_KEY, identity, readState, limitDeck, grant, availableCopies } from './shared/inventory.js';
+import { deckSizes, deckCopyLimit } from './shared/deck-rules.js';
 import { MAIN_GROUPS, MAX_ATLAS_UPLOAD_BYTES, RESOURCES } from "./shared/catalog.js";
 import { copyText } from './shared/dom.js';
+import { mountDeckLibrary } from './shared/deck-library.js';
+import { accountReady, accountRequest, atlasAccount, setSignoutHandler } from './shared/account-menu.js';
+import { confirmDialog } from './shared/ui-dialogs.js';
 const ATLAS_COLS = 10;
 const ATLAS_ROWS = 7;
 const MAX_COPIES = 3;
@@ -100,25 +104,98 @@ let exclusiveFilter = false;
 let deckDrawerOpen = false;
 
 const modesEnabled = !!document.getElementById('atlas-modes');
-const entry = resolveModeUrl(new URL(location.href));
-if (entry.legacy) {
+const entryUrl = new URL(location.href);
+const entry = resolveModeUrl(entryUrl);
+if ((entry.legacy || entryUrl.pathname === '/') && (entryUrl.searchParams.has('deck') || entryUrl.searchParams.has('res'))) {
+  const shareUrl = new URL('/share', location.origin);
+  shareUrl.searchParams.set('mode', entry.mode || entryUrl.searchParams.get('mode') || 'normal');
+  for (const key of ['deck', 'res', 'name', 'desc']) {
+    const val = entryUrl.searchParams.get(key);
+    if (val !== null) shareUrl.searchParams.set(key, val);
+  }
+  history.replaceState(null, '', shareUrl.pathname + shareUrl.search);
+  syncHeaderRouteState('/share');
+} else if (entry.legacy) {
   const url = new URL(location.href); url.pathname = '/'; url.searchParams.set('mode', entry.mode);
   if (entry.openPacks) url.hash = 'packs';
   history.replaceState(null, '', url.pathname + url.search + url.hash);
 }
 const modeMenu = mountModeMenu(document.getElementById('atlas-modes'), next => setMode(next));
 let mode = entry.mode || 'normal', inventory = {}, packsOpened = 0, savedDecks = {normal: {}, pack: {}}, storageWarning = false, persistenceAvailable = true;
+let workingStorageKey = STORAGE_KEY, deckLibrary, openingDeck = false, cardsByPath = new Map();
 let cardSort = "amount";
 let cardSortReversed = false;
 modeMenu.update(mode, false);
-function mainDeckSize() { return mode === 'pack' ? 25 : 40; }
-function resourceDeckSize() { return mode === 'pack' ? 10 : 20; }
+function mainDeckSize() { return deckSizes(mode).main; }
+function resourceDeckSize() { return deckSizes(mode).resource; }
 function owned(card) { return mode === 'pack' ? availableCopies(card, inventory) : Infinity; }
-function mainLimit() { return mode === 'normal' ? MAX_COPIES : mainDeckSize(); }
-function resourceLimit(card) { return mode === 'normal' && card.resourceType === 'peculiar' ? RESOURCE_MAX_PECULIAR : resourceDeckSize(); }
+function mainLimit() { return deckCopyLimit(mode, 'main'); }
+function resourceLimit(card) { return deckCopyLimit(mode, 'resource', card); }
 function snapshot() {
   return {main: Object.fromEntries(Object.values(myDeck).map(c => [identity(c), c.count])),
-    resource: Object.fromEntries((allCards?.resources || []).map(c => [identity(c), resourceCounts[c.url] || 0]))};
+    resource: Object.fromEntries((allCards?.resources || []).filter(c => resourceCounts[c.url])
+      .map(c => [identity(c), resourceCounts[c.url]]))};
+}
+function getWorkingDeck(selectedMode = mode) {
+  const contents = selectedMode === mode ? snapshot() : savedDecks[selectedMode] ?? {};
+  return { ...contents, mode: selectedMode, catalogSha: allCards?.sha ?? null,
+    inventory: selectedMode === 'pack' ? { ...inventory } : {}, packsOpened: selectedMode === 'pack' ? packsOpened : 0 };
+}
+function updateActiveDeckBar(info) {
+  const bar = document.getElementById('active-deck-bar');
+  const nameEl = document.getElementById('active-deck-name');
+  const syncEl = document.getElementById('active-deck-sync');
+  if (!bar || !nameEl || !syncEl) return;
+  if (!info?.name) {
+    bar.hidden = true;
+    nameEl.textContent = '';
+    syncEl.textContent = '';
+    return;
+  }
+  bar.hidden = false;
+  nameEl.textContent = info.name;
+  const tones = {
+    synced: ['Synced', 'success'],
+    saving: ['Saving…', 'accent'],
+    pending: ['Pending', 'warning'],
+    conflict: ['Conflict', 'danger'],
+    device: ['On device', 'muted'],
+    unsaved: ['Modified', 'warning'],
+  };
+  const [label, tone] = tones[info.syncState] || ['Saved', 'muted'];
+  syncEl.textContent = label;
+  syncEl.dataset.tone = tone;
+}
+function applyWorkingDeck(next) {
+  if (!allCards) throw Error('Catalog still loading.');
+  const returnToBuilder = Boolean(document.body.dataset.atlasPage);
+  openingDeck = true;
+  try {
+    if (returnToBuilder) {
+      const targetUrl = next.mode && next.mode !== 'normal' ? '/?mode=' + encodeURIComponent(next.mode) : '/';
+      history.pushState(null, '', targetUrl);
+    }
+    setMode(next.mode, false);
+    if (mode === 'pack') {
+      inventory = { ...next.inventory };
+      packsOpened = next.packsOpened ?? 0;
+      if (packsActive) switchTab(activeTab);
+      packsController?.restart();
+    }
+    const knownPaths = new Set([...Object.values(allCards.decks).flat(), ...allCards.resources].map(identity));
+    const missing = [...Object.keys(next.main ?? {}), ...Object.keys(next.resource ?? {})].filter(path => !knownPaths.has(path));
+    restoreDeck(next);
+    clearAtlasLink();
+    renderMode();
+    const resourceOnly = !Object.keys(myDeck).length && Object.keys(resourceCounts).length;
+    switchTab(resourceOnly ? 'Resource' : 'All');
+    if (returnToBuilder) {
+      renderCurrentRoute(allCards);
+    }
+    if (missing.length) showWarning(`${missing.length} saved ${missing.length === 1 ? 'card is' : 'cards are'} missing from the current catalog.`);
+  } finally {
+    openingDeck = false;
+  }
 }
 function restoreDeck(value = {}) {
   const {main, resource} = getDeckCounts(value);
@@ -138,15 +215,38 @@ function getDeckCounts(value) {
 function saveState() {
   if (!modesEnabled || !allCards) return;
   savedDecks[mode] = snapshot();
+  if (!openingDeck) deckLibrary?.trackWorkingDeck();
   if (!persistenceAvailable) return;
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify({version: 1, mode, inventory, packsOpened, decks: savedDecks})); }
+  try { localStorage.setItem(workingStorageKey, JSON.stringify({version: 1, mode, inventory, packsOpened, decks: savedDecks})); }
   catch { warnStorage(); }
+}
+function restoreWorkingState(account) {
+  workingStorageKey = account?.id ? `${STORAGE_KEY}:account:${account.id}` : STORAGE_KEY;
+  let loaded;
+  try { loaded = readState(localStorage, workingStorageKey); } catch { loaded = { failed: true }; }
+  if (account?.id && !loaded.state && !loaded.failed) loaded = adoptGuestWorkingState() ?? loaded;
+  if (loaded.failed) warnStorage();
+  const saved = loaded.state;
+  inventory = saved?.inventory ?? {};
+  packsOpened = saved?.packsOpened ?? 0;
+  savedDecks = saved?.decks ?? { normal: {}, pack: {}, anarchy: {} };
+  mode = saved?.mode ?? 'normal';
+}
+// First sign-in on this device: the guest builder deck moves to the account.
+function adoptGuestWorkingState() {
+  try {
+    const guest = readState(localStorage, STORAGE_KEY);
+    if (!guest.state) return null;
+    localStorage.setItem(workingStorageKey, JSON.stringify(guest.state));
+    localStorage.removeItem(STORAGE_KEY);
+    return guest;
+  } catch { return null; }
 }
 function warnStorage() {
   persistenceAvailable = false;
   if (storageWarning) return;
   storageWarning = true;
-  showWarning('Browser storage unavailable or invalid. Changes may only last this visit.');
+  showWarning('Storage unavailable. Changes won\'t persist.');
   const note = document.getElementById('storage-note');
   if (note) note.hidden = false;
 }
@@ -175,7 +275,7 @@ function setMode(next, openPack = true) {
 }
 function clearPacks() {
   if (mode !== 'pack') return;
-  if (!window.confirm('This deletes all acquired cards from packs. It cannot be undone')) return;
+  if (!window.confirm('Reset all opened pack cards? This cannot be undone.')) return;
   inventory = {}; packsOpened = 0; myDeck = {}; resourceCounts = {};
   savedDecks.pack = {};
   clearAtlasLink(); hidePreview(); hoveredCard = null;
@@ -200,7 +300,21 @@ function renderStarters() {
   const section = document.getElementById('starter-decks');
   if (!section || !allCards) return;
   section.hidden = mode !== 'normal' || isResourceTab() || Object.keys(myDeck).length > 0;
-  section.querySelectorAll('.starter-availability').forEach(label => { label.textContent = '›'; });
+  if (section.hidden) return;
+  const covers = { Heart: 'Lycanhead', Brain: 'Neuron Dealer', Soul: 'Altar Familiar', Eye: 'The Myriad' };
+  for (const button of section.querySelectorAll('[data-deck]')) {
+    const group = button.dataset.deck;
+    const cards = allCards.decks[group] || [];
+    const cover = cards.find(card => card.name === covers[group]) || cards.find(card => card.artist);
+    if (cover?.url && !button.querySelector('.starter-art')) {
+      const art = new Image();
+      art.alt = '';
+      art.className = 'starter-art';
+      art.src = cover.url;
+      button.prepend(art);
+    }
+    button.querySelector('.starter-availability').textContent = '›';
+  }
 }
 
 const LAYOUT_BREAKPOINTS = { compact: 1024, narrow: 600 };
@@ -311,6 +425,7 @@ async function loadCards() {
       const data = await response.json();
       if (!data.decks || !Array.isArray(data.resources)) continue;
       allCards = data;
+      document.getElementById('catalog-status').hidden = !data.stale;
       break;
     } catch {
       // Fall back to the bundled catalog.
@@ -322,126 +437,15 @@ async function loadCards() {
   }
 
   if (modesEnabled) {
-    let loaded;
-    try { loaded = readState(localStorage); } catch { loaded = {failed: true}; }
-    if (loaded.failed) warnStorage();
-    if (loaded.state) { inventory = loaded.state.inventory; packsOpened = loaded.state.packsOpened; savedDecks = loaded.state.decks; mode = loaded.state.mode; }
-    if (entry.mode) mode = entry.mode;
-    else if (new URLSearchParams(location.search).has('deck') || new URLSearchParams(location.search).has('res')) mode = 'normal';
+    await accountReady;
+    restoreWorkingState(atlasAccount());
+    if (!document.body.dataset.atlasPage && entry.mode) mode = entry.mode;
     restoreDeck(savedDecks[mode]); renderMode();
   }
-  const params = new URLSearchParams(location.search);
-  const sharedLimitedDeck = modesEnabled && mode === 'pack' && (params.has('deck') || params.has('res'));
-  const shared = readDeckFromUrl(params);
-  if (!sharedLimitedDeck) restoreDeck({...snapshot(), ...shared});
   renderFilterRow();
   renderGrid();
-  renderSidebar({persist: !sharedLimitedDeck});
-  if (sharedLimitedDeck) showSharedLimitedDeck(shared);
+  renderSidebar({persist: false});
   return allCards;
-}
-
-function encodeDeck(deckObj) {
-  const entries = Object.values(deckObj);
-  if (!entries.length) return "";
-  return btoa(entries.map(e => `${e.name}:${e.count}`).join(";"));
-}
-
-function encodeResourceCounts(counts, resourceCards) {
-  const entries = resourceCards.filter(c => (counts[c.url] ?? 0) > 0);
-  if (!entries.length) return "";
-  return btoa(entries.map(c => `${c.name}:${counts[c.url]}`).join(";"));
-}
-
-function readDeckFromUrl(params) {
-  const shared = {};
-  const sections = [
-    ['deck', 'main', MAIN_GROUPS.flatMap(folder => allCards.decks[folder] ?? [])],
-    ['res', 'resource', allCards.resources ?? []],
-  ];
-  for (const [param, section, cards] of sections) {
-    const encoded = params.get(param);
-    if (!encoded) continue;
-    try {
-      const entries = [];
-      for (const part of atob(encoded).split(';')) {
-        const sep = part.lastIndexOf(':');
-        if (sep === -1) continue;
-        const card = cards.find(c => c.name === part.slice(0, sep));
-        const count = Number(part.slice(sep + 1));
-        if (card && Number.isSafeInteger(count) && count > 0) entries.push([identity(card), count]);
-      }
-      shared[section] = Object.fromEntries(entries);
-    } catch { /* malformed param */ }
-  }
-  return shared;
-}
-
-function showSharedLimitedDeck(shared) {
-  const dialog = document.getElementById('shared-limited-deck');
-  const importButton = dialog.querySelector('.shared-deck-import');
-  const note = dialog.querySelector('.shared-deck-note');
-  const importCounts = getDeckCounts(shared);
-  const omissions = [];
-  let canImport = false;
-
-  for (const [section, cards] of [
-    ['main', MAIN_GROUPS.flatMap(folder => allCards.decks[folder] ?? [])],
-    ['resource', allCards.resources ?? []],
-  ]) {
-    const list = dialog.querySelector(`[data-shared-section="${section}"]`);
-    list.replaceChildren();
-    for (const card of cards) {
-      const count = shared[section]?.[identity(card)] ?? 0;
-      if (!count) continue;
-      const row = document.createElement('li');
-      row.textContent = `${count} × ${card.name}`;
-      list.append(row);
-      const importing = importCounts[section][card.url] ?? 0;
-      if (importing > 0) canImport = true;
-      const missing = count - Math.min(count, availableCopies(card, inventory));
-      const overLimit = count - missing - importing;
-      if (missing || overLimit) {
-        const detail = document.createElement('small');
-        const reasons = [];
-        if (missing) reasons.push(`${missing} missing`);
-        if (overLimit) reasons.push(`${overLimit} over deck limits`);
-        detail.textContent = reasons.join(', ');
-        detail.hidden = true;
-        row.append(detail);
-        omissions.push(detail);
-      }
-    }
-    if (!list.childElementCount) {
-      const row = document.createElement('li');
-      row.textContent = 'No cards';
-      list.append(row);
-    }
-  }
-
-  importButton.addEventListener('click', () => {
-    omissions.forEach(detail => { detail.hidden = false; });
-    note.textContent = canImport
-      ? 'Confirming replaces your current Limited deck with the copies you can import.'
-      : 'You have no copies you can import from this deck.';
-    importButton.hidden = true;
-    dialog.querySelector('.shared-deck-confirm').hidden = !canImport;
-    dialog.querySelector('.shared-deck-close').focus();
-  });
-  dialog.querySelector('.shared-deck-confirm').addEventListener('click', () => {
-    restoreDeck(shared);
-    renderGrid();
-    renderSidebar();
-    dialog.close();
-    showToast('Limited deck imported', 'success');
-  });
-  dialog.addEventListener('close', () => {
-    const url = new URL(location.href);
-    url.searchParams.delete('deck');
-    url.searchParams.delete('res');
-    history.replaceState(null, '', url);
-  }, {once: true});
-  dialog.showModal();
 }
 
 function setPacksVisible(visible) {
@@ -457,7 +461,6 @@ function setPacksVisible(visible) {
 }
 async function showPacks() {
   if (modesEnabled && !allCards) await catalogReady;
-  if (document.getElementById('shared-limited-deck')?.open) return;
   if (modesEnabled && mode !== 'pack') setMode('pack', false);
   if (packsOpened >= MAX_LIMITED_PACKS) { switchTab(activeTab); return; }
   closeDeckDrawer(); modeMenu.close(); hidePreview(); hoveredCard=null;
@@ -465,10 +468,16 @@ async function showPacks() {
   if(location.hash!=='#packs')history.replaceState(null,'',location.pathname+location.search+'#packs');
   if(!packsLoading) {
     packsLoading=import('./packs/src/main.js').then(({mountPacks})=>{
-      packsController=mountPacks(document.getElementById('packs-view'),catalogReady,acquireCards, () => packsOpened < MAX_LIMITED_PACKS, attachPreviewListeners);
+      packsController=mountPacks(
+        document.getElementById('packs-view'),
+        catalogReady,
+        acquireCards,
+        () => packsOpened < MAX_LIMITED_PACKS,
+        attachPreviewListeners,
+      );
       packsController.setActive(packsActive);
     }).catch(()=>{
-      document.getElementById('packs-view').textContent='Packs could not load. Reload to try again.';
+      document.getElementById('packs-view').textContent='Couldn\'t load packs. Reload to try again.';
       packsLoading=null;
     });
   }
@@ -485,6 +494,7 @@ function renderNavTabs() {
 }
 
 let unmountSearchHelper;
+let destroyAtlasPage;
 
 function renderFilterRow() {
   const el = document.getElementById("filter-row");
@@ -502,7 +512,7 @@ function renderFilterRow() {
     btn.title = resource;
     btn.setAttribute("aria-label", `Filter ${resource}`);
     btn.innerHTML =
-      `<img class="rtoken filter-pill-icon" src="tokens/${resource.toLowerCase()}.png" alt="">` +
+      `<img class="rtoken filter-pill-icon" src="/tokens/${resource.toLowerCase()}.png" alt="">` +
       `<span class="filter-pill-label">${resource}</span>`;
     btn.addEventListener("click", () => {
       if (activeFilters.has(resource)) activeFilters.delete(resource);
@@ -528,7 +538,7 @@ function renderFilterRow() {
   exclusiveLabel.title = "Exact resource match";
   const exclusiveText = document.createElement("span");
   exclusiveText.className = "exclusive-label";
-  exclusiveText.textContent = "exact";
+  exclusiveText.textContent = "Exact";
   exclusiveLabel.appendChild(exclusiveText);
   el.appendChild(exclusiveLabel);
 
@@ -538,7 +548,8 @@ function renderFilterRow() {
   const searchInput = document.createElement("input");
   searchInput.type = "text";
   searchInput.id = "search-input";
-  searchInput.placeholder = "Search";
+  searchInput.placeholder = "Search cards";
+  searchInput.setAttribute("aria-label", "Search cards");
   searchInput.value = searchQuery;
   searchInput.addEventListener("input", e => {
     searchQuery = e.target.value;
@@ -744,7 +755,7 @@ function renderGrid() {
   updateResultsCount(cards.length);
 
   if (!cards.length) {
-    grid.innerHTML = mode === 'pack' && !Object.keys(inventory).length ? '<div class="placeholder"><strong>No cards yet</strong><button class="open-owned-pack">Open a pack</button></div>' : '<div class="placeholder"><strong>No cards found</strong><small>Try adjusting your filters or search</small></div>';
+    grid.innerHTML = mode === 'pack' && !Object.keys(inventory).length ? '<div class="placeholder"><strong>No cards yet</strong><button class="open-owned-pack">Open a pack</button></div>' : '<div class="placeholder"><strong>No cards found</strong></div>';
     grid.querySelector('.open-owned-pack')?.addEventListener('click', showPacks);
     return;
   }
@@ -756,8 +767,7 @@ function createMainCardSlot(card) {
   const entry = myDeck[card.url];
   const count = entry?.count ?? 0;
   const isMaxed = count >= Math.min(mainLimit(), owned(card));
-  const slot = document.createElement("div");
-  slot.className = "card-slot" + (isMaxed ? " maxed" : "");
+  const slot = createCardPicker(card, isMaxed, addCard);
 
   const img = document.createElement("img");
   img.crossOrigin = "anonymous";
@@ -783,16 +793,30 @@ function createMainCardSlot(card) {
     slot.appendChild(overlay);
   }
 
-  slot.addEventListener("click", () => addCard(card));
   attachPreviewListeners(slot, card);
   return slot;
+}
+
+function createCardPicker(card, isMaxed, add) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = isMaxed ? 'card-slot maxed' : 'card-slot';
+  button.dataset.cardPath = identity(card);
+  button.setAttribute('aria-label', `Add ${card.name} to deck`);
+  button.addEventListener('click', event => {
+    add(card);
+    if (event.detail === 0 && !button.isConnected) {
+      document.querySelector(`#grid [data-card-path="${CSS.escape(identity(card))}"]`)?.focus({ preventScroll: true });
+    }
+  });
+  return button;
 }
 
 function renderResourceGrid(grid) {
   const cards = (allCards?.resources ?? []).filter(c => owned(c) > 0);
 
   if (!cards.length) {
-    grid.innerHTML = mode === 'pack' && packsOpened < MAX_LIMITED_PACKS ? '<div class="placeholder"><strong>No resource cards acquired</strong><button class="open-owned-pack">Open a pack</button></div>' : '<div class="placeholder"><strong>No resource cards</strong></div>';
+    grid.innerHTML = mode === 'pack' && packsOpened < maxLimitedPacks() ? '<div class="placeholder"><strong>No resource cards yet</strong><button class="open-owned-pack">Open a pack</button></div>' : '<div class="placeholder"><strong>No resource cards</strong></div>';
     grid.querySelector('.open-owned-pack')?.addEventListener('click', showPacks);
     updateResultsCount(0);
     return;
@@ -803,7 +827,7 @@ function renderResourceGrid(grid) {
   updateResultsCount(filtered.length);
 
   if (!filtered.length) {
-    grid.innerHTML = '<div class="placeholder"><strong>No matching cards</strong><small>Try adjusting your filters or search</small></div>';
+    grid.innerHTML = '<div class="placeholder"><strong>No matching cards</strong></div>';
     return;
   }
 
@@ -811,18 +835,17 @@ function renderResourceGrid(grid) {
     const count = resourceCounts[card.url] ?? 0;
     const isMaxed = count >= Math.min(resourceLimit(card), owned(card));
 
-    const slot = document.createElement("div");
-    slot.className = "card-slot" + (isMaxed ? " maxed" : "");
+    const slot = createCardPicker(card, isMaxed, addResourceCard);
 
     const img = document.createElement("img");
     img.crossOrigin = "anonymous";
     img.src = card.url;
     prepCardImage(img, card.name);
     slot.appendChild(img);
-  if (mode === 'pack') {
-    const ownedBadge = document.createElement('span'); ownedBadge.className = 'owned-badge';
-    ownedBadge.textContent = Number.isFinite(owned(card)) ? `${owned(card)} owned` : 'Unlimited'; slot.appendChild(ownedBadge);
-  }
+    if (mode === 'pack') {
+      const ownedBadge = document.createElement('span'); ownedBadge.className = 'owned-badge';
+      ownedBadge.textContent = Number.isFinite(owned(card)) ? `${owned(card)} owned` : 'Unlimited'; slot.appendChild(ownedBadge);
+    }
 
     if (count > 0) {
       const badge = document.createElement("span");
@@ -838,7 +861,6 @@ function renderResourceGrid(grid) {
       slot.appendChild(overlay);
     }
 
-    slot.addEventListener("click", () => addResourceCard(card));
     attachPreviewListeners(slot, card);
     grid.appendChild(slot);
   });
@@ -907,7 +929,7 @@ function removeResourceCard(cardUrl) {
 }
 
 function resourceIcon(resource) {
-  return `<img class="rtoken" src="tokens/${resource.toLowerCase()}.png" alt="${resource}" title="${resource}">`;
+  return `<img class="rtoken" src="/tokens/${resource.toLowerCase()}.png" alt="${resource}" title="${resource}">`;
 }
 
 function deckResourceCost() {
@@ -958,6 +980,11 @@ function renderBreakdown(prefixLabel) {
 }
 
 function renderSidebar({persist = true} = {}) {
+  const emptyDeck = !Object.keys(myDeck).length && !Object.keys(resourceCounts).length;
+  document.getElementById('save-current-deck').disabled =
+    emptyDeck && !(mode === 'pack' && Object.keys(inventory).length);
+  const shareBtn = document.getElementById('share-btn');
+  if (shareBtn) shareBtn.disabled = emptyDeck;
   renderStarters();
   if (persist) saveState();
   if (isResourceTab()) {
@@ -973,7 +1000,7 @@ function renderSidebar({persist = true} = {}) {
 function renderDeckSidebar() {
   const total = Object.values(myDeck).reduce((s, e) => s + e.count, 0);
 
-  document.getElementById("sidebar-title").textContent = "Your Deck";
+  document.getElementById("sidebar-title").textContent = "Main deck";
   const typeCounts = document.getElementById("deck-type-counts");
   typeCounts.innerHTML = renderCardTypeChips();
   typeCounts.hidden = false;
@@ -1008,7 +1035,7 @@ function renderResourceSidebar() {
   const resTotal = Object.values(resourceCounts).reduce((s, c) => s + c, 0);
   const isComplete = resTotal === resourceDeckSize();
 
-  document.getElementById("sidebar-title").textContent = "Resource Deck";
+  document.getElementById("sidebar-title").textContent = "Resource deck";
 
   const totalEl = document.getElementById("card-total");
   totalEl.textContent = `${resTotal} / ${resourceDeckSize()} cards`;
@@ -1224,7 +1251,7 @@ async function exportResourceAtlas() {
   await uploadAtlasAndCopyLink(flat, allCards?.backs?.resource ?? null, "export-resource-btn");
 }
 
-// card preview (Z / Alt + hover on desktop, long-press modal on touch)
+// Card preview (Z / Alt + hover on desktop, long-press modal on touch)
 
 const LONG_PRESS_MS = 200;
 const LONG_PRESS_MOVE_TOLERANCE = 14;
@@ -1325,8 +1352,10 @@ document.addEventListener("mousemove", e => {
 });
 
 document.addEventListener("keydown", e => {
+  if (e.ctrlKey || e.metaKey) return;
   const key = previewKeyName(e.key);
   if (!key || e.shiftKey || previewKeysHeld.has(key)) return;
+  if (key === 'z' && e.target?.closest?.('input, textarea, select, [contenteditable]')) return;
   previewKeysHeld.add(key);
   e.preventDefault();
   if (hoveredCard) showPreview(hoveredCard);
@@ -1339,8 +1368,8 @@ document.addEventListener("keyup", e => {
   if (previewKeysHeld.size === 0) hidePreview();
 });
 
-// releasing a key while the window is unfocused (alt-tab) never fires keyup,
-// which would leave the preview stuck open - clear it on blur
+// Releasing a key while the window is unfocused (alt-tab) never fires keyup,
+// which would leave the preview stuck open; clear it on blur.
 window.addEventListener("blur", () => {
   previewKeysHeld.clear();
   hidePreview();
@@ -1362,7 +1391,7 @@ function escapeHtml(s) {
     .replace(/>/g, "&gt;");
 }
 
-// metadata stores resource symbols as <blood>, <brain> etc. - render them as pips
+// Metadata stores resource symbols as <blood>, <brain>, etc.; render them as pips.
 const TAG_TO_RESOURCE = { blood: "Blood", brain: "Brain", soul: "Soul", eye: "Eye", heart: "Heart" };
 
 function renderAbilityText(text) {
@@ -1513,21 +1542,22 @@ function attachPreviewListeners(slot, card) {
 }
 
 function copyDeckLink() {
-  const url = new URL(window.location.href);
-  url.search = "";
-  url.hash = "";
-  url.pathname = "/";
-  url.searchParams.set("mode", mode);
+  const active = deckLibrary?.getActiveShareInfo?.();
+  let shareUrl = '';
+  if (active?.synced && active.deck?.shareToken) {
+    shareUrl = `${location.origin}/share/${active.deck.shareToken}`;
+  } else {
+    shareUrl = buildShareUrl({
+      mode,
+      name: active?.deck?.name || '',
+      description: active?.deck?.description || '',
+      contents: snapshot(),
+    });
+  }
+  if (!shareUrl) return;
 
-  const deckEncoded = encodeDeck(myDeck);
-  if (deckEncoded || mode === 'pack') url.searchParams.set("deck", deckEncoded);
-
-  const resourceCards = allCards?.resources ?? [];
-  const resEncoded = encodeResourceCounts(resourceCounts, resourceCards);
-  if (resEncoded) url.searchParams.set("res", resEncoded);
-
-  copyText(url.toString());
-  showToast("Deck link copied to clipboard", "success");
+  copyText(shareUrl);
+  showToast("Deck link copied", "success");
 
   const btn = document.getElementById("share-btn");
   const orig = btn.textContent;
@@ -1535,8 +1565,305 @@ function copyDeckLink() {
   setTimeout(() => { btn.textContent = orig; }, 1500);
 }
 
+async function saveSharedDeck(deck) {
+  if (!deckLibrary) throw Error('My Decks is still loading.');
+  await deckLibrary.copyToLibrary(deck);
+}
+
+function buildShareUrl(deck) {
+  if (!deck) return '';
+  if (deck.shareToken) return `${location.origin}/share/${deck.shareToken}`;
+  const cardLabel = path => cardsByPath.get(path)?.name || path.split('/').pop().replace(/\.(png|jpe?g|webp)$/i, '');
+  const encodeSection = section => {
+    const entries = Object.entries(section || {}).filter(([, count]) => count > 0);
+    return entries.length ? btoa(entries.map(([path, count]) => `${cardLabel(path)}:${count}`).join(';')) : '';
+  };
+  try {
+    const url = new URL('/share', location.origin);
+    url.searchParams.set('mode', deck.mode || 'normal');
+    const deckEncoded = encodeSection(deck.contents?.main);
+    const resEncoded = encodeSection(deck.contents?.resource);
+    if (!deckEncoded && !resEncoded) return '';
+    if (deckEncoded || deck.mode === 'pack') url.searchParams.set('deck', deckEncoded);
+    if (resEncoded) url.searchParams.set('res', resEncoded);
+    const name = (deck.name || '').trim();
+    if (name && name !== 'Untitled deck') url.searchParams.set('name', name.slice(0, 80));
+    const desc = (deck.description || '').trim();
+    if (desc) url.searchParams.set('desc', desc.slice(0, 500));
+    return url.toString();
+  } catch {
+    return '';
+  }
+}
+
+async function openSharedInBuilder(shared) {
+  if (!allCards) return;
+  if (shared.mode === 'pack') {
+    const packSizes = deckSizes('pack');
+    const mainCards = MAIN_GROUPS.flatMap(folder => allCards.decks[folder] ?? []);
+    const resCards = allCards.resources ?? [];
+    const importMain = limitDeck(mainCards, shared.main, inventory, packSizes.main, () => deckCopyLimit('pack', 'main'));
+    const importRes = limitDeck(resCards, shared.resource, inventory, packSizes.resource, card => deckCopyLimit('pack', 'resource', card));
+
+    const omissions = [];
+    let canImport = false;
+    for (const [cards, requested, imported] of [
+      [mainCards, shared.main, importMain],
+      [resCards, shared.resource, importRes],
+    ]) {
+      for (const card of cards) {
+        const count = requested?.[identity(card)] ?? 0;
+        if (!count) continue;
+        const kept = imported[card.url] ?? 0;
+        if (kept > 0) canImport = true;
+        const missing = count - Math.min(count, availableCopies(card, inventory));
+        const overLimit = count - missing - kept;
+        if (missing || overLimit) {
+          const reasons = [];
+          if (missing) reasons.push(`${missing} missing`);
+          if (overLimit) reasons.push(`${overLimit} over deck limits`);
+          omissions.push(`${card.name} (${reasons.join(', ')})`);
+        }
+      }
+    }
+
+    if (!canImport) {
+      showWarning('None of these cards are in your opened Limited packs.');
+      return;
+    }
+
+    const ok = await confirmDialog({
+      title: 'Import into Limited deck',
+      message: 'Replaces your current Limited deck with copies you own from opened packs.',
+      details: omissions.length ? omissions : null,
+      confirmLabel: 'Import',
+    });
+    if (!ok) return;
+
+    deckLibrary?.detachActiveDeck?.();
+    applyWorkingDeck({
+      mode: 'pack',
+      main: shared.main,
+      resource: shared.resource,
+      inventory: { ...inventory },
+      packsOpened,
+    });
+    showToast('Limited deck imported', 'success');
+    return;
+  }
+
+  if (deckLibrary && !(await deckLibrary.preserveWorking({
+    mode: shared.mode,
+    contents: { main: shared.main, resource: shared.resource },
+  }))) {
+    return;
+  }
+  deckLibrary?.detachActiveDeck?.();
+  applyWorkingDeck({
+    mode: shared.mode,
+    main: shared.main,
+    resource: shared.resource,
+    inventory: {},
+    packsOpened: 0,
+  });
+  showToast('Opened in deckbuilder', 'success');
+}
+
+async function exportEventDeckSheet(catalog, section, deck, sheetPrefix = 'tournament') {
+  const resource = section === 'resource';
+  const cards = resource ? (catalog?.resources || []) : Object.values(catalog?.decks || {}).flat();
+  const urls = new Map(cards.map(card => [identity(card), card.url]));
+  const images = Object.entries(deck?.[section] ?? {}).flatMap(([path, count]) => Array(count).fill(urls.get(path)));
+  if (!images.length || images.some(url => !url)) throw Error('This deck is missing artwork.');
+  return await uploadAtlasAndCopyLink(
+    images,
+    catalog?.backs?.[resource ? 'resource' : 'main'] ?? null,
+    null,
+    `${sheetPrefix}-${resource ? 'resource' : 'main'}-sheet`,
+  );
+}
+
+function syncHeaderRouteState(pathname = location.pathname) {
+  const route = /^\/(events|decks|admin|share)(?:\/|$)/.exec(pathname)?.[1];
+  if (route) document.body.dataset.atlasPage = route;
+  else delete document.body.dataset.atlasPage;
+
+  const setCurrent = (id, active) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (active) el.setAttribute('aria-current', 'page');
+    else el.removeAttribute('aria-current');
+  };
+  setCurrent('atlas-back', !route);
+  setCurrent('my-decks', route === 'decks');
+  setCurrent('atlas-events', route === 'events');
+  setCurrent('cards-admin-link', pathname === '/admin/cards');
+  setCurrent('accounts-admin-link', pathname === '/admin/accounts');
+  const adminMenu = document.getElementById('atlas-menu');
+  if (adminMenu) {
+    if (route === 'admin') adminMenu.dataset.active = 'true';
+    else delete adminMenu.dataset.active;
+  }
+  return route;
+}
+
+function renderCurrentRoute(catalog) {
+  destroyAtlasPage?.();
+  destroyAtlasPage = null;
+  const page = document.getElementById('atlas-page');
+  page.replaceChildren();
+  closeDeckDrawer();
+  hidePreview();
+  hoveredCard = null;
+  const appMenu = document.getElementById('atlas-menu');
+  if (appMenu) appMenu.open = false;
+
+  const route = syncHeaderRouteState(location.pathname);
+  if (!route) {
+    page.hidden = true;
+    document.title = 'Lifestitchr Atlas';
+    return;
+  }
+  page.hidden = false;
+  mountAtlasPage(catalog);
+}
+
+function navigateTo(target, { replace = false } = {}) {
+  const url = new URL(target, location.origin);
+  if (url.origin !== location.origin) {
+    location.assign(url.href);
+    return;
+  }
+  const nextHref = url.pathname + url.search + url.hash;
+  const currentHref = location.pathname + location.search + location.hash;
+  if (replace) history.replaceState(null, '', nextHref);
+  else if (nextHref !== currentHref) history.pushState(null, '', nextHref);
+  if (allCards) renderCurrentRoute(allCards);
+  else syncHeaderRouteState(url.pathname);
+}
+
+async function mountAtlasPage(catalog) {
+  const path = location.pathname;
+  const type = /^\/(events|decks|admin|share)(?:\/|$)/.exec(path)?.[1];
+  if (!type) return;
+  await accountReady;
+  if (location.pathname !== path) return;
+  const page = document.getElementById('atlas-page');
+  page.hidden = false;
+  page.tabIndex = -1;
+  page.focus({ preventScroll: true });
+  try {
+    if (type === 'decks') {
+      document.title = 'My Decks · Lifestitchr Atlas';
+      await deckLibrary.showPage(page);
+      return;
+    }
+    if (path === '/admin/cards') {
+      document.title = 'Card Editor · Lifestitchr Atlas';
+      const { mountCardEditor } = await import('./shared/card-editor.js');
+      const controller = await mountCardEditor({ root: page });
+      destroyAtlasPage = controller?.destroy;
+      return;
+    }
+    if (path === '/admin/accounts') {
+      document.title = 'Accounts · Lifestitchr Atlas';
+      const { mountAdminAccounts } = await import('./shared/admin-accounts.js');
+      destroyAtlasPage = mountAdminAccounts(page);
+      return;
+    }
+    if (type === 'share') {
+      document.title = 'Shared Deck · Lifestitchr Atlas';
+      const { mountSharedDeck } = await import('./shared/shared-deck.js');
+      await mountSharedDeck(page, {
+        path,
+        search: location.search,
+        currentCatalog: catalog,
+        copyDeck: saveSharedDeck,
+        exportDeckSheet: (section, contents, deckCatalog) => exportEventDeckSheet(deckCatalog || catalog, section, contents, 'deck'),
+        notify: (message, tone) => showToast(message, tone),
+        attachPreview: attachPreviewListeners,
+        openCardPreview: showMobilePreview,
+        onOpenInBuilder: openSharedInBuilder,
+      });
+    }
+  } catch (error) {
+    const message = document.createElement('p');
+    message.setAttribute('role', 'status');
+    message.textContent = error.message;
+    page.append(message);
+  }
+}
+
 document.addEventListener("DOMContentLoaded", () => {
+  syncHeaderRouteState(location.pathname);
   catalogReady=loadCards();
+  const appMenu = document.getElementById('atlas-menu');
+  const summary = appMenu.querySelector('summary');
+  document.addEventListener('click', event => {
+    if (appMenu.open && (!appMenu.contains(event.target) || event.target.closest('.atlas-menu-links a, .atlas-menu-links button'))) {
+      appMenu.open = false;
+    }
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const link = event.target.closest?.('a[href]');
+    if (!link || link.hasAttribute('download') || link.target === '_blank') return;
+    const rawHref = link.getAttribute('href') || '';
+    if (!rawHref || rawHref.startsWith('#')) return;
+    const url = new URL(link.href, location.origin);
+    if (url.origin !== location.origin || url.pathname.startsWith('/api/')) return;
+    const inChrome = link.closest('header, #atlas-page');
+    if (!inChrome || !allCards) return;
+    if (/^\/(events|decks|admin|share)(?:\/|$)/.test(url.pathname) || url.pathname === '/') {
+      event.preventDefault();
+      navigateTo(url.pathname + url.search + url.hash);
+    }
+  });
+  window.addEventListener('popstate', () => {
+    if (allCards) renderCurrentRoute(allCards);
+    else syncHeaderRouteState(location.pathname);
+  });
+  appMenu.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && appMenu.open) {
+      appMenu.open = false;
+      summary.focus();
+    }
+  });
+  catalogReady.then(catalog => {
+    const cards = catalog ? [...Object.values(catalog.decks).flat(), ...catalog.resources] : [];
+    cardsByPath = new Map(cards.map(card => [identity(card), card]));
+    const artworkByPath = new Map(cards.map(card => [identity(card), card.url]));
+    deckLibrary = mountDeckLibrary({
+      getWorkingDeck, applyWorkingDeck, artworkByPath, cardsByPath,
+      exportDeckSheet: (section, deck) => exportEventDeckSheet(catalog, section, deck, 'deck'),
+      buildShareUrl,
+      notify: (message, tone) => showToast(message, tone),
+      attachPreview: attachPreviewListeners, openCardPreview: showMobilePreview,
+      onActiveDeckChange: updateActiveDeckBar,
+      onOpen: message => showToast(message, 'success'),
+      onNavigate: navigateTo,
+    });
+    setSignoutHandler(deckLibrary);
+    document.getElementById('active-deck-detach')?.addEventListener('click', () => {
+      deckLibrary?.detachActiveDeck?.();
+      showToast('Editing as an unsaved deck.', 'info');
+    });
+    document.addEventListener('atlas-account-change', event => {
+      const nextKey = event.detail?.id ? `${STORAGE_KEY}:account:${event.detail.id}` : STORAGE_KEY;
+      if (!allCards || workingStorageKey === nextKey) return;
+      const previousKey = workingStorageKey;
+      restoreWorkingState(event.detail);
+      if (previousKey !== STORAGE_KEY && !event.detail) {
+        try { localStorage.removeItem(previousKey); } catch {}
+      }
+      restoreDeck(savedDecks[mode]);
+      if (packsActive) switchTab(activeTab);
+      packsController?.restart();
+      renderMode();
+      renderGrid();
+      renderSidebar({ persist: false });
+    });
+    mountAtlasPage(catalog);
+  });
+  document.getElementById('save-current-deck').addEventListener('click', () => deckLibrary?.showSave());
   if(location.hash==='#packs' && document.getElementById('packs-view'))showPacks();
 
   document.querySelectorAll(".nav-tab[data-tab]").forEach(btn => {
