@@ -54,6 +54,39 @@ let tournamentContext = null, packsControllerSourceId = null;
 let cardSort = mode === 'pack' ? "amount" : "resource";
 let cardSortReversed = false;
 let updateSortControl = null;
+const MAX_UNDO_HISTORY = 50;
+let undoStack = [];
+let redoStack = [];
+function pushUndoSnapshot() {
+  if (!allCards) return;
+  undoStack.push(snapshot());
+  if (undoStack.length > MAX_UNDO_HISTORY) undoStack.shift();
+  redoStack = [];
+}
+function clearUndoHistory() {
+  undoStack = [];
+  redoStack = [];
+}
+function undoDeck() {
+  if (!undoStack.length || !allCards) return;
+  redoStack.push(snapshot());
+  const prev = undoStack.pop();
+  restoreDeck(prev);
+  clearAtlasLink();
+  renderGrid();
+  renderSidebar();
+  showToast("Undone", "info");
+}
+function redoDeck() {
+  if (!redoStack.length || !allCards) return;
+  undoStack.push(snapshot());
+  const next = redoStack.pop();
+  restoreDeck(next);
+  clearAtlasLink();
+  renderGrid();
+  renderSidebar();
+  showToast("Redone", "info");
+}
 function syncSortForMode(previousMode, nextMode) {
   if (nextMode !== 'pack' && cardSort === 'amount') {
     cardSort = 'resource';
@@ -108,6 +141,7 @@ function updateActiveDeckBar(info) {
 function applyWorkingDeck(next) {
   if (!allCards) throw Error('Catalog still loading.');
   if (tournamentContext) exitTournamentMode({ navigateBack: false });
+  clearUndoHistory();
   const returnToBuilder = Boolean(document.body.dataset.atlasPage);
   openingDeck = true;
   try {
@@ -217,6 +251,7 @@ function setMode(next, openPack = true) {
     const prevMode = mode;
     savedDecks[mode] = snapshot(); mode = next;
     syncSortForMode(prevMode, mode);
+    clearUndoHistory();
     restoreDeck(savedDecks[mode]);
     clearAtlasLink(); hidePreview(); hoveredCard = null;
     renderMode(); renderGrid(); renderSidebar();
@@ -232,6 +267,7 @@ function setMode(next, openPack = true) {
 function clearPacks() {
   if (mode !== 'pack') return;
   if (!window.confirm('Reset all opened pack cards? This cannot be undone.')) return;
+  clearUndoHistory();
   inventory = {}; packsOpened = 0; myDeck = {}; resourceCounts = {};
   savedDecks.pack = {};
   clearAtlasLink(); hidePreview(); hoveredCard = null;
@@ -283,14 +319,29 @@ function isMobileLayout() {
   return window.matchMedia(`(max-width: ${LAYOUT_BREAKPOINTS.compact}px)`).matches;
 }
 
-function showToast(msg, type = "info") {
+function showToast(msg, type = "info", { actionLabel = null, onAction = null, duration = null } = {}) {
   const container = document.getElementById("toast-container");
   if (!container) return;
   const toast = document.createElement("div");
   toast.className = "toast " + type;
-  toast.textContent = msg;
+  const label = document.createElement("span");
+  label.textContent = msg;
+  toast.appendChild(label);
+  const timeoutMs = duration ?? (actionLabel ? 5000 : 2800);
+  const timer = setTimeout(() => toast.remove(), timeoutMs);
+  if (actionLabel && typeof onAction === "function") {
+    const actionBtn = document.createElement("button");
+    actionBtn.type = "button";
+    actionBtn.className = "toast-action";
+    actionBtn.textContent = actionLabel;
+    actionBtn.addEventListener("click", () => {
+      clearTimeout(timer);
+      toast.remove();
+      onAction();
+    });
+    toast.appendChild(actionBtn);
+  }
   container.appendChild(toast);
-  setTimeout(() => toast.remove(), 2800);
 }
 
 function showWarning(msg) {
@@ -638,6 +689,7 @@ function loadStarterDeck(deckName) {
   const starter = STARTER_DECKS[deckName];
   if (!starter || !allCards) return;
 
+  pushUndoSnapshot();
   restoreDeck({ main: starter.main, resource: starter.resource });
 
   clearAtlasLink();
@@ -719,7 +771,7 @@ function createMainCardSlot(card) {
   const entry = myDeck[card.url];
   const count = entry?.count ?? 0;
   const isMaxed = count >= Math.min(mainLimit(), owned(card));
-  const slot = createCardPicker(card, isMaxed, addCard);
+  const slot = createCardPicker(card, isMaxed, addCard, () => removeCard(card.url));
 
   const img = document.createElement("img");
   img.crossOrigin = "anonymous";
@@ -749,7 +801,7 @@ function createMainCardSlot(card) {
   return slot;
 }
 
-function createCardPicker(card, isMaxed, add) {
+function createCardPicker(card, isMaxed, add, remove) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = isMaxed ? 'card-slot maxed' : 'card-slot';
@@ -761,6 +813,12 @@ function createCardPicker(card, isMaxed, add) {
       document.querySelector(`#grid [data-card-path="${CSS.escape(identity(card))}"]`)?.focus({ preventScroll: true });
     }
   });
+  if (remove) {
+    button.addEventListener('contextmenu', event => {
+      event.preventDefault();
+      if (!isTouchPreview()) remove(card);
+    });
+  }
   return button;
 }
 
@@ -789,7 +847,7 @@ function renderResourceGrid(grid) {
     const count = resourceCounts[card.url] ?? 0;
     const isMaxed = count >= Math.min(resourceLimit(card), owned(card));
 
-    const slot = createCardPicker(card, isMaxed, addResourceCard);
+    const slot = createCardPicker(card, isMaxed, addResourceCard, () => removeResourceCard(card.url));
 
     const img = document.createElement("img");
     img.crossOrigin = "anonymous";
@@ -835,6 +893,7 @@ function addCard(card) {
     return;
   }
 
+  pushUndoSnapshot();
   if (entry) entry.count++;
   else myDeck[card.url] = { ...card, count: 1 };
 
@@ -846,6 +905,7 @@ function addCard(card) {
 function removeCard(cardUrl) {
   const entry = myDeck[cardUrl];
   if (!entry) return;
+  pushUndoSnapshot();
   if (entry.count > 1) entry.count--;
   else delete myDeck[cardUrl];
   clearAtlasLink();
@@ -867,6 +927,7 @@ function addResourceCard(card) {
     return;
   }
 
+  pushUndoSnapshot();
   resourceCounts[card.url] = count + 1;
   clearAtlasLink();
   renderGrid();
@@ -875,6 +936,7 @@ function addResourceCard(card) {
 
 function removeResourceCard(cardUrl) {
   if ((resourceCounts[cardUrl] ?? 0) === 0) return;
+  pushUndoSnapshot();
   resourceCounts[cardUrl]--;
   if (resourceCounts[cardUrl] === 0) delete resourceCounts[cardUrl];
   clearAtlasLink();
@@ -1693,6 +1755,7 @@ function enterTournamentMode({ event, me }) {
     submitting: false,
   };
   document.body.dataset.tournament = 'true';
+  clearUndoHistory();
   document.getElementById('tournament-banner').hidden = false;
   syncHeaderRouteState('/');
   document.title = `${event.title} · Deckbuilder · Lifestitchr Atlas`;
@@ -1730,6 +1793,7 @@ function exitTournamentMode({ navigateBack = true } = {}) {
   if (!tournamentContext) return;
   const { eventId, savedPersonal } = tournamentContext;
   tournamentContext = null;
+  clearUndoHistory();
   delete document.body.dataset.tournament;
   const banner = document.getElementById('tournament-banner');
   if (banner) banner.hidden = true;
@@ -2007,6 +2071,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const nextKey = event.detail?.id ? `${STORAGE_KEY}:account:${event.detail.id}` : STORAGE_KEY;
       if (!allCards || workingStorageKey === nextKey) return;
       const previousKey = workingStorageKey;
+      clearUndoHistory();
       restoreWorkingState(event.detail);
       if (previousKey !== STORAGE_KEY && !event.detail) {
         try { localStorage.removeItem(previousKey); } catch {}
@@ -2058,21 +2123,54 @@ document.addEventListener("DOMContentLoaded", () => {
 
   document.getElementById('clear-packs-btn')?.addEventListener('click', clearPacks);
 
-  document.getElementById("clear-btn").addEventListener("click", () => {
+  document.getElementById("clear-btn").addEventListener("click", async () => {
     if (isResourceTab()) {
       if (Object.keys(resourceCounts).length === 0) return;
+      const ok = await confirmDialog({
+        title: "Clear resource deck?",
+        message: "Remove all cards from your resource deck?",
+        confirmLabel: "Clear",
+        danger: true,
+      });
+      if (!ok) return;
+      pushUndoSnapshot();
       resourceCounts = {};
       clearAtlasLink();
       renderGrid();
       renderSidebar();
-      showToast("Resource deck cleared", "info");
+      showToast("Resource deck cleared", "info", { actionLabel: "Undo", onAction: undoDeck });
     } else {
       if (Object.keys(myDeck).length === 0) return;
+      const ok = await confirmDialog({
+        title: "Clear main deck?",
+        message: "Remove all cards from your main deck?",
+        confirmLabel: "Clear",
+        danger: true,
+      });
+      if (!ok) return;
+      pushUndoSnapshot();
       myDeck = {};
       clearAtlasLink();
       renderGrid();
       renderSidebar();
-      showToast("Deck cleared", "info");
+      showToast("Deck cleared", "info", { actionLabel: "Undo", onAction: undoDeck });
+    }
+  });
+
+  document.addEventListener("keydown", event => {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+    if (document.body.dataset.atlasPage || packsActive) return;
+    if (document.querySelector("dialog[open]") || previewModal.classList.contains("open")) return;
+    if (event.target?.closest?.("input, textarea, select, [contenteditable]")) return;
+    const key = event.key.toLowerCase();
+    if (key === "z" && !event.shiftKey) {
+      if (!undoStack.length) return;
+      event.preventDefault();
+      undoDeck();
+    } else if (key === "y" || (key === "z" && event.shiftKey)) {
+      if (!redoStack.length) return;
+      event.preventDefault();
+      redoDeck();
     }
   });
 
