@@ -1,6 +1,7 @@
 import { mountSearchHelper } from "./shared/search-helper.js";
 import { compileCardSearch } from './shared/card-search.js';
 import { availableSortsForMode, CARD_SORTS, CARD_SORT_DIRECTIONS, DEFAULT_DESCENDING_SORTS, sortCatalogCards } from './shared/card-sort.js';
+import { DECK_GROUP_MODES, groupDeckEntries } from './shared/deck-groups.js';
 const mdiGraveStone = "M10,2H14C17.31,2 19,4.69 19,8V18.66C16.88,17.63 15.07,17 12,17C8.93,17 7.12,17.63 5,18.66V8C5,4.69 6.69,2 10,2M8,8V9.5H16V8H8M9,12V13.5H15V12H9M3,22V21.31C5.66,19.62 13.23,15.84 21,21.25V22H3Z";
 const mdiLightningBolt = "M11 15H6L13 1V9H18L11 23V15Z";
 import { resolveModeUrl } from './shared/modes.js';
@@ -54,6 +55,39 @@ let tournamentContext = null, packsControllerSourceId = null;
 let cardSort = mode === 'pack' ? "amount" : "resource";
 let cardSortReversed = false;
 let updateSortControl = null;
+let deckGroupMode = (() => {
+  try {
+    const saved = localStorage.getItem('atlas-deck-group');
+    return DECK_GROUP_MODES.some(item => item.id === saved) ? saved : 'added';
+  } catch {
+    return 'added';
+  }
+})();
+function renderDeckGroupBar(visible) {
+  const bar = document.getElementById('deck-group-bar');
+  if (!bar) return;
+  if (!bar.childElementCount) {
+    bar.setAttribute('role', 'group');
+    bar.setAttribute('aria-label', 'Group deck cards');
+    for (const option of DECK_GROUP_MODES) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = option.label;
+      btn.dataset.groupMode = option.id;
+      btn.addEventListener('click', () => {
+        if (deckGroupMode === option.id) return;
+        deckGroupMode = option.id;
+        try { localStorage.setItem('atlas-deck-group', option.id); } catch {}
+        renderDeckSidebar();
+      });
+      bar.appendChild(btn);
+    }
+  }
+  bar.hidden = !visible;
+  for (const btn of bar.querySelectorAll('button')) {
+    btn.setAttribute('aria-pressed', String(btn.dataset.groupMode === deckGroupMode));
+  }
+}
 const MAX_UNDO_HISTORY = 50;
 let undoStack = [];
 let redoStack = [];
@@ -1034,17 +1068,40 @@ function renderDeckSidebar() {
   updateDeckFab(total);
 
   renderBreakdown();
+  renderDeckGroupBar(total > 0);
 
   const list = document.getElementById("deck-list");
   list.innerHTML = "";
-  Object.values(myDeck).forEach(entry => {
-    list.appendChild(makeDeckRow(
-      entry,
-      entry.count,
-      () => removeCard(entry.url),
-      () => addCard(entry),
-    ));
-  });
+  const groups = groupDeckEntries(Object.values(myDeck), deckGroupMode);
+  for (const group of groups) {
+    if (group.label) {
+      const heading = document.createElement("div");
+      heading.className = "deck-group-header";
+      if (group.icon) {
+        const icon = document.createElement("img");
+        icon.className = "rtoken";
+        icon.src = group.icon;
+        icon.alt = "";
+        heading.appendChild(icon);
+      }
+      const labelEl = document.createElement("span");
+      labelEl.className = "deck-group-label";
+      labelEl.textContent = group.label;
+      const countEl = document.createElement("span");
+      countEl.className = "deck-group-count";
+      countEl.textContent = String(group.count);
+      heading.append(labelEl, countEl);
+      list.appendChild(heading);
+    }
+    group.cards.forEach(entry => {
+      list.appendChild(makeDeckRow(
+        entry,
+        entry.count,
+        () => removeCard(entry.url),
+        () => addCard(entry),
+      ));
+    });
+  }
 }
 
 function renderResourceSidebar() {
@@ -1067,6 +1124,7 @@ function renderResourceSidebar() {
   updateDeckFab(resTotal);
 
   renderBreakdown("main deck:");
+  renderDeckGroupBar(false);
 
   const list = document.getElementById("deck-list");
   list.innerHTML = "";
