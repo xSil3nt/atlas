@@ -1,17 +1,17 @@
 import { mountSearchHelper } from "./shared/search-helper.js";
 import { compileCardSearch } from './shared/card-search.js';
-import { mdiGraveStone, mdiLightningBolt } from '@mdi/js';
+const mdiGraveStone = "M10,2H14C17.31,2 19,4.69 19,8V18.66C16.88,17.63 15.07,17 12,17C8.93,17 7.12,17.63 5,18.66V8C5,4.69 6.69,2 10,2M8,8V9.5H16V8H8M9,12V13.5H15V12H9M3,22V21.31C5.66,19.62 13.23,15.84 21,21.25V22H3Z";
+const mdiLightningBolt = "M11 15H6L13 1V9H18L11 23V15Z";
 import { resolveModeUrl } from './shared/modes.js';
 import { mountModeMenu } from './shared/mode-menu.js';
 import { MODES, MAX_LIMITED_PACKS, STORAGE_KEY, identity, readState, limitDeck, grant, availableCopies } from './shared/inventory.js';
-import { MAX_ATLAS_UPLOAD_BYTES } from "./shared/atlas-upload.js";
+import { MAIN_GROUPS, MAX_ATLAS_UPLOAD_BYTES, RESOURCES } from "./shared/catalog.js";
+import { copyText } from './shared/dom.js';
 const ATLAS_COLS = 10;
 const ATLAS_ROWS = 7;
 const MAX_COPIES = 3;
 const RESOURCE_MAX_PECULIAR = 3;
 
-const FOLDERS = ["Blood", "Heart", "Brain", "Soul", "Eye", "Multi"];
-const RESOURCES = ["Blood", "Heart", "Brain", "Soul", "Eye"];
 const CARD_SORTS = { amount: "Amount", name: "Alphabetical", resource: "Resource", type: "Card type", cost: "Cost" };
 const CARD_SORT_DIRECTIONS = {
   amount: ["high to low", "low to high"],
@@ -122,13 +122,13 @@ function snapshot() {
 }
 function restoreDeck(value = {}) {
   const {main, resource} = getDeckCounts(value);
-  myDeck = Object.fromEntries(FOLDERS.flatMap(f => allCards.decks[f] || [])
+  myDeck = Object.fromEntries(MAIN_GROUPS.flatMap(f => allCards.decks[f] || [])
     .filter(c => main[c.url]).map(c => [c.url, {...c, count: main[c.url]}]));
   resourceCounts = resource;
 }
 function getDeckCounts(value) {
   value = value || {};
-  const main = FOLDERS.flatMap(f => allCards.decks[f] || []);
+  const main = MAIN_GROUPS.flatMap(f => allCards.decks[f] || []);
   const allowed = mode === 'pack' ? inventory : null;
   return {
     main: limitDeck(main, value.main, allowed, mainDeckSize(), mainLimit),
@@ -304,15 +304,20 @@ async function loadCards() {
   const grid = document.getElementById("grid");
   grid.innerHTML = '<div class="placeholder"><span class="spinner"></span> Loading cards…</div>';
 
-  try {
-    const res = await fetch("/api/cards");
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    allCards = await res.json();
-  } catch (e) {
-    grid.innerHTML = `<div class="placeholder error">
-      <strong>Couldn't load cards</strong>
-      <small>${e.message}</small>
-    </div>`;
+  for (const path of ['/api/cards', '/catalog-fallback.json']) {
+    try {
+      const response = await fetch(path, { signal: AbortSignal.timeout(8000) });
+      if (!response.ok) continue;
+      const data = await response.json();
+      if (!data.decks || !Array.isArray(data.resources)) continue;
+      allCards = data;
+      break;
+    } catch {
+      // Fall back to the bundled catalog.
+    }
+  }
+  if (!allCards) {
+    grid.innerHTML = '<div class="placeholder error"><strong>Couldn\'t load cards</strong></div>';
     return;
   }
 
@@ -351,7 +356,7 @@ function encodeResourceCounts(counts, resourceCards) {
 function readDeckFromUrl(params) {
   const shared = {};
   const sections = [
-    ['deck', 'main', FOLDERS.flatMap(folder => allCards.decks[folder] ?? [])],
+    ['deck', 'main', MAIN_GROUPS.flatMap(folder => allCards.decks[folder] ?? [])],
     ['res', 'resource', allCards.resources ?? []],
   ];
   for (const [param, section, cards] of sections) {
@@ -381,7 +386,7 @@ function showSharedLimitedDeck(shared) {
   let canImport = false;
 
   for (const [section, cards] of [
-    ['main', FOLDERS.flatMap(folder => allCards.decks[folder] ?? [])],
+    ['main', MAIN_GROUPS.flatMap(folder => allCards.decks[folder] ?? [])],
     ['resource', allCards.resources ?? []],
   ]) {
     const list = dialog.querySelector(`[data-shared-section="${section}"]`);
@@ -561,7 +566,7 @@ function renderFilterRow() {
   `);
   wireCardSort(el.querySelector("#card-sort"));
 
-  const searchableCards = isResourceTab() ? allCards.resources : FOLDERS.flatMap(folder => allCards.decks[folder] ?? []);
+  const searchableCards = isResourceTab() ? allCards.resources : MAIN_GROUPS.flatMap(folder => allCards.decks[folder] ?? []);
   unmountSearchHelper = mountSearchHelper(searchInput, searchableCards);
 }
 
@@ -636,7 +641,7 @@ function loadStarterDeck(deckName) {
   const deck = STARTER_DECKS[deckName];
   if (!deck || !allCards) return;
 
-  const starterCards = FOLDERS.flatMap(folder => allCards.decks[folder] ?? []);
+  const starterCards = MAIN_GROUPS.flatMap(folder => allCards.decks[folder] ?? []);
   myDeck = {};
   const allMainCards = starterCards;
   for (const { name, count } of deck) {
@@ -732,7 +737,7 @@ function renderGrid() {
     return;
   }
 
-  const allMainCards = FOLDERS.flatMap(folder => allCards.decks[folder] ?? []);
+  const allMainCards = MAIN_GROUPS.flatMap(folder => allCards.decks[folder] ?? []);
   const cards = allMainCards.filter(c => owned(c) > 0).filter(matchesFilter);
   sortLimitedCards(cards);
 
@@ -1125,28 +1130,6 @@ function clearAtlasLink() {
   download.onclick = null;
 }
 
-function copyText(text) {
-  if (navigator.clipboard?.writeText) {
-    return navigator.clipboard.writeText(text).catch(() => copyTextFallback(text));
-  }
-  return copyTextFallback(text);
-}
-
-function copyTextFallback(text) {
-  const ta = Object.assign(document.createElement("textarea"), {
-    value: text,
-    style: "position:fixed;opacity:0",
-  });
-  document.body.appendChild(ta);
-  try {
-    ta.focus();
-    ta.select();
-    return document.execCommand("copy");
-  } finally {
-    ta.remove();
-  }
-}
-
 async function copyOpenedPool() {
   const cards = [...Object.values(allCards.decks).flat(), ...allCards.resources];
   const names = new Map(cards.map(card => [identity(card), card.name]));
@@ -1163,11 +1146,13 @@ async function copyOpenedPool() {
   }
 }
 
-async function uploadAtlasAndCopyLink(imageUrls, backUrl, btnId) {
-  const btn = document.getElementById(btnId);
-  const origText = btn.textContent;
-  btn.disabled = true;
-  btn.textContent = "Uploading…";
+async function uploadAtlasAndCopyLink(imageUrls, backUrl, btnId, sheetName) {
+  const btn = btnId ? document.getElementById(btnId) : null;
+  const origText = btn?.textContent;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Uploading…";
+  }
   clearAtlasLink();
 
   let blob;
@@ -1184,30 +1169,39 @@ async function uploadAtlasAndCopyLink(imageUrls, backUrl, btnId) {
       throw new Error(data?.error || `Atlas upload failed (HTTP ${res.status}).`);
     }
 
-    showAtlasLink(url);
-    const copied = await Promise.resolve().then(() => copyText(url)).catch(() => false);
-    btn.textContent = copied === false ? "Link ready" : "Link copied!";
-    showToast(copied === false ? "Copy the atlas link from the link field." : "Atlas link copied to clipboard", "success");
+    if (btn) showAtlasLink(url);
+    const copied = await copyText(url).catch(() => false);
+    if (btn) btn.textContent = copied === false ? "Link ready" : "Link copied!";
+    showToast(copied === false ? `Atlas link ready: ${url}` : "Atlas link copied to clipboard", "success");
+    return { url, copied: copied !== false };
   } catch (e) {
     console.error(e);
     if (blob) {
-      const download = document.getElementById("atlas-download");
-      download.onclick = () => {
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = url;
-        const name = btnId === "export-resource-btn" ? "resource-atlas" : "atlas";
-        link.download = `${name}.${blob.type === "image/jpeg" ? "jpg" : "png"}`;
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-      };
-      download.hidden = false;
+      downloadAtlas(blob, btnId, sheetName);
+      if (btn) {
+        const download = document.getElementById("atlas-download");
+        download.onclick = () => downloadAtlas(blob, btnId, sheetName);
+        download.hidden = false;
+        btn.textContent = "Downloaded";
+      }
+      showToast("Upload failed - downloaded sheet image instead.", "warning");
+      return { downloaded: true };
     }
-    btn.textContent = "Upload failed";
+    if (btn) btn.textContent = "Upload failed";
     showToast(e.message || "Atlas upload failed.", "warning");
   } finally {
-    setTimeout(() => { btn.textContent = origText; btn.disabled = false; }, 2000);
+    if (btn) setTimeout(() => { btn.textContent = origText; btn.disabled = false; }, 2000);
   }
+}
+
+function downloadAtlas(blob, btnId, sheetName) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  const name = sheetName ?? (btnId === 'export-resource-btn' ? 'resource-atlas' : 'atlas');
+  link.download = `${name}.${blob.type === 'image/jpeg' ? 'jpg' : 'png'}`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 async function exportAtlas() {
