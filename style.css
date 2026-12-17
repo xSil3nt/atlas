@@ -1029,6 +1029,67 @@ header h1 {
 
 #deck-list:empty { display: none; }
 
+#deck-group-bar:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 3px;
+  margin: 8px 12px 0;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: rgba(0, 0, 0, 0.3);
+  flex-shrink: 0;
+}
+
+#deck-group-bar button {
+  min-height: 24px;
+  padding: 2px 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font: 500 0.68rem inherit;
+  cursor: pointer;
+  transition: color var(--transition), background var(--transition), border-color var(--transition);
+}
+
+#deck-group-bar button:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+#deck-group-bar button[aria-pressed="true"] {
+  background: var(--surface2);
+  border-color: var(--accent-border);
+  color: var(--accent-hover);
+  font-weight: 600;
+}
+
+.deck-group-header {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 4px 2px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.deck-group-header:first-child {
+  padding-top: 2px;
+}
+
+.deck-group-header .rtoken {
+  height: 1.15em;
+}
+
+.deck-group-count {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
 .deck-row {
   display: flex;
   align-items: center;
@@ -2054,7 +2115,7 @@ button:focus-visible { outline: 2px solid var(--accent-hover); outline-offset: 3
 }
 @media (max-height: 620px) {
   body[data-mode] #sidebar { overflow-y: auto; }
-  body[data-mode] #sidebar-top, body[data-mode] #sidebar-bottom, body[data-mode] #deck-progress, body[data-mode] #deck-breakdown { flex-shrink: 0; }
+  body[data-mode] #sidebar-top, body[data-mode] #sidebar-bottom, body[data-mode] #deck-progress, body[data-mode] #deck-breakdown, body[data-mode] #deck-group-bar { flex-shrink: 0; }
   body[data-mode] #deck-list-wrap { flex: 0 0 auto; overflow: visible; }
   body[data-mode] #deck-list { flex: none; overflow: visible; }
 }
