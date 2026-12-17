@@ -321,11 +321,10 @@ header h1 {
 }
 
 #card-sort {
-  display: none;
+  display: block;
   position: relative;
 }
 
-body[data-mode="pack"] #card-sort { display: block; }
 #filter-row:has(#card-sort-toggle[aria-expanded="true"]) { z-index: 2; }
 
 #card-sort-toggle {
@@ -417,6 +416,8 @@ body[data-mode="pack"] #card-sort { display: block; }
 }
 
 #search-input {
+  display: block;
+  height: 32px;
   background: rgba(0, 0, 0, 0.35);
   border: 1px solid var(--border);
   color: var(--text);
@@ -427,11 +428,6 @@ body[data-mode="pack"] #card-sort { display: block; }
   width: 100%;
   outline: none;
   transition: border-color var(--transition), box-shadow var(--transition);
-}
-
-body[data-mode="pack"] #search-input {
-  display: block;
-  height: 32px;
 }
 
 .search-wrap::before {
@@ -1804,16 +1800,16 @@ body[data-mode="pack"] #search-input {
     flex-basis: 100%;
   }
 
-  body[data-mode="pack"] #filter-row .filter-pills {
+  #filter-row .filter-pills {
     gap: 3px;
   }
 
-  body[data-mode="pack"] #filter-row .filter-pill {
+  #filter-row .filter-pill {
     min-width: 28px;
     padding-inline: 4px;
   }
 
-  body[data-mode="pack"] #card-sort-toggle {
+  #card-sort-toggle {
     width: auto;
     padding-inline: 6px;
   }
