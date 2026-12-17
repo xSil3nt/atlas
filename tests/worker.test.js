@@ -6,9 +6,9 @@ import { MAX_ATLAS_UPLOAD_BYTES } from '../shared/catalog.js';
 
 const origin = 'http://127.0.0.1:8787';
 
-test('legacy routes and share links use the Atlas entry while retired APIs return JSON 404', async () => {
+test('legacy routes, share links, and event routes use the Atlas entry while retired APIs return JSON 404', async () => {
   const env = { APP_ORIGIN: origin, ASSETS: { fetch: request => new Response(new URL(request.url).pathname) } };
-  for (const path of ['/packs?mode=normal', '/packs/index.html', '/anarchy', '/anarchy.html', '/share?mode=normal&name=My+Deck']) {
+  for (const path of ['/packs?mode=normal', '/packs/index.html', '/anarchy', '/anarchy.html', '/share?mode=normal&name=My+Deck', '/events', `/events/${'a'.repeat(64)}`]) {
     const response = await worker.fetch(new Request(origin + path), env);
     assert.equal(await response.text(), '/');
   }
