@@ -12,9 +12,21 @@ export const searchResources = {
   brain: "Brain", br: "Brain", soul: "Soul", s: "Soul", eye: "Eye", e: "Eye",
 };
 
+export const searchStats = {
+  cost: "cost", c: "cost",
+  might: "might", m: "might",
+  vigor: "vigor", v: "vigor",
+};
+
+export const searchFlags = ["multi", "peculiar", "common", "corpse"];
+
+export function totalCardCost(card) {
+  return Object.values(card?.cost ?? {}).reduce((total, amount) => total + Number(amount || 0), 0);
+}
+
 const tokenize = /-?(?:[a-z]+:)?"(?:\\["\\]|[^"])*(?:"|$)|-?\(|\)|[^\s()"]+/gi;
 const fieldTerm = /^([a-z]+):(.+)$/;
-const costTerm = /^([a-z]+)(<=|>=|=|<|>)(\d+)$/;
+const numericTerm = /^([a-z]+)(<=|>=|=|<|>)(-?\d+)$/;
 
 function words(text) {
   return text.split(/[^a-z0-9]+/);
@@ -25,32 +37,58 @@ function matchesCardType(card, query) {
   return type === query || words(type).includes(query);
 }
 
-function matchCost(card, resource, operator, value) {
-  const cost = card.cost?.[resource] ?? 0;
+function compareNumber(actual, operator, value) {
   switch (operator) {
-    case "<": return cost < value;
-    case ">": return cost > value;
-    case "<=": return cost <= value;
-    case ">=": return cost >= value;
-    case "=": return cost === value;
+    case "<": return actual < value;
+    case ">": return actual > value;
+    case "<=": return actual <= value;
+    case ">=": return actual >= value;
+    case "=": return actual === value;
   }
 }
 
-function compileTerm(token) {
+function matchFlag(card, flag) {
+  switch (flag) {
+    case "multi": return (card.resources?.length ?? 0) > 1 || card.group === "Multi";
+    case "peculiar": return card.rarity === "Peculiar" || card.resourceType === "peculiar" || card.type === "Peculiar Corpse";
+    case "common": return card.rarity === "Common" || card.resourceType === "common" || card.type === "Common Corpse";
+    case "corpse": return card.deck === "corpse";
+    default: return false;
+  }
+}
+
+function compileTerm(token, context = {}) {
   const negated = token.startsWith("-");
   const term = (negated ? token.slice(1) : token).toLowerCase();
   if (!term) return null;
 
-  const cost = term.match(costTerm);
+  const numeric = term.match(numericTerm);
   const scoped = term.match(fieldTerm);
-  const field = scoped && Object.hasOwn(searchFields, scoped[1]) ? searchFields[scoped[1]] : null;
-  const rawValue = field ? scoped[2] : term;
+  const prefix = scoped?.[1];
+  const isSpecial = prefix === "is" || prefix === "in";
+  const field = scoped && Object.hasOwn(searchFields, prefix) ? searchFields[prefix] : null;
+  const rawValue = field || isSpecial ? scoped[2] : term;
   const value = rawValue.replace(/^"|"$/g, "").replace(/\\(["\\])/g, "$1");
-  if (!value || (!field && term.endsWith(":") && Object.hasOwn(searchFields, term.slice(0, -1)))) return null;
+  const incompletePrefix = term.endsWith(":") && (Object.hasOwn(searchFields, term.slice(0, -1)) || term === "is:" || term === "in:");
+  if (!value || (!field && !isSpecial && incompletePrefix)) return null;
 
   let matches;
-  if (cost && Object.hasOwn(searchResources, cost[1])) {
-    matches = card => matchCost(card, searchResources[cost[1]], cost[2], Number(cost[3]));
+  if (numeric && Object.hasOwn(searchResources, numeric[1])) {
+    const resource = searchResources[numeric[1]];
+    const target = Number(numeric[3]);
+    matches = card => compareNumber(card.cost?.[resource] ?? 0, numeric[2], target);
+  } else if (numeric && Object.hasOwn(searchStats, numeric[1])) {
+    const stat = searchStats[numeric[1]];
+    const target = Number(numeric[3]);
+    if (stat === "cost") {
+      matches = card => compareNumber(totalCardCost(card), numeric[2], target);
+    } else {
+      matches = card => card[stat] != null && compareNumber(card[stat], numeric[2], target);
+    }
+  } else if (prefix === "is") {
+    matches = card => matchFlag(card, value);
+  } else if (prefix === "in") {
+    matches = value === "deck" ? (card => Boolean(context.isInDeck?.(card))) : (() => false);
   } else if (field === "type") {
     matches = card => matchesCardType(card, value);
   } else if (field) {
@@ -78,7 +116,7 @@ export function searchTokenAt(query, caret) {
   return { start: caret, end: caret, prefix: "" };
 }
 
-export function compileCardSearch(query) {
+export function compileCardSearch(query, context = {}) {
   const tokens = (query.match(tokenize) ?? []).values();
 
   // AND (including a space between terms) binds more tightly than OR.
@@ -94,7 +132,7 @@ export function compileCardSearch(query) {
         continue;
       }
       const group = token === "(" || token === "-(";
-      const matches = group ? readGroup() : compileTerm(token);
+      const matches = group ? readGroup() : compileTerm(token, context);
       if (matches) terms.push(token === "-(" ? card => !matches(card) : matches);
     }
     if (terms.length) alternatives.push(terms);

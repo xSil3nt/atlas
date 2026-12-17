@@ -33,6 +33,7 @@ let resourceCounts = {};
 let activeTab = "All";
 let searchQuery = "";
 let searchPredicate = null;
+const searchDeckContext = { isInDeck: card => Boolean(myDeck[card.url] || resourceCounts[card.url]) };
 let activeFilters = new Set();
 let exclusiveFilter = false;
 let deckDrawerOpen = false;
@@ -510,7 +511,7 @@ function renderFilterRow() {
   searchInput.value = searchQuery;
   searchInput.addEventListener("input", e => {
     searchQuery = e.target.value;
-    searchPredicate = compileCardSearch(searchQuery);
+    searchPredicate = compileCardSearch(searchQuery, searchDeckContext);
     renderGrid();
   });
   searchWrap.appendChild(searchInput);
