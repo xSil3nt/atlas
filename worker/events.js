@@ -195,6 +195,59 @@ async function buildDetailPayload(env, eventId, user) {
   };
 }
 
+export async function loadEventPreview(env, eventId) {
+  const eventRow = await env.DB.prepare(`SELECT e.id, e.title, e.mode, e.pack_count, e.status,
+      u.display_name AS host_name,
+      (SELECT COUNT(*) FROM event_players p WHERE p.event_id = e.id) AS player_count
+    FROM events e JOIN users u ON u.id = e.created_by WHERE e.id = ?`).bind(eventId).first();
+  if (!eventRow) return null;
+
+  let championName = null;
+  let championCardPath = null;
+  let catalogSha = null;
+  let imageUrl = null;
+
+  if (eventRow.status === 'completed') {
+    const [playerRows, matchRows] = await Promise.all([
+      getPlayerRows(env, eventId),
+      getMatchRows(env, eventId),
+    ]);
+    const bracket = recomputeBracket(
+      playerRows.map(row => ({ userId: row.user_id, seed: row.seed })),
+      matchMapFromRows(matchRows),
+    );
+    if (bracket.championId) {
+      const champ = playerRows.find(row => row.user_id === bracket.championId);
+      championName = champ?.public_name || null;
+      if (champ?.deck) {
+        try {
+          const parsed = JSON.parse(champ.deck);
+          championCardPath = Object.keys(parsed?.main || {})[0] || Object.keys(parsed?.resource || {})[0] || null;
+        } catch {}
+      }
+      if (championCardPath) {
+        const head = await env.DB.prepare('SELECT sha FROM catalog_head WHERE singleton = 1').first();
+        catalogSha = head?.sha || null;
+        if (catalogSha) imageUrl = eventArtworkUrl(env, catalogSha, championCardPath);
+      }
+    }
+  }
+
+  return {
+    id: eventRow.id,
+    title: eventRow.title,
+    mode: eventRow.mode,
+    packCount: eventRow.pack_count,
+    status: eventRow.status,
+    hostName: eventRow.host_name ?? 'Admin',
+    playerCount: eventRow.player_count ?? 0,
+    championName,
+    championCardPath,
+    catalogSha,
+    imageUrl,
+  };
+}
+
 async function persistBracket(env, eventId, bracket) {
   const statements = [
     env.DB.prepare(`UPDATE events SET

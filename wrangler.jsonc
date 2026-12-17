@@ -9,7 +9,7 @@
     "directory": "./dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api", "/api/*", "/share", "/share/*", "/packs", "/packs/*", "/anarchy", "/anarchy/", "/anarchy.html"]
+    "run_worker_first": ["/api", "/api/*", "/share", "/share/*", "/events", "/events/*", "/packs", "/packs/*", "/anarchy", "/anarchy/", "/anarchy.html"]
   },
   "vars": {
     "APP_ORIGIN": "https://atlas.shazin.dev"

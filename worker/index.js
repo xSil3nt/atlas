@@ -1,13 +1,27 @@
 import { legacyMode } from '../shared/modes.js';
-import { cards, historicalCards, liveEditingEnabled } from './catalog.js';
+import { identity } from '../shared/inventory.js';
+import { cards, eventArtworkUrl, historicalCards, latestCatalogRecord, liveEditingEnabled } from './catalog.js';
 import { uploadAtlas } from './upload.js';
 import { HttpError, json } from './http.js';
 import { authRoute, clientAddress, rateLimit } from './auth.js';
 import { accountsRoute } from './accounts.js';
 import { decksRoute, loadSharedDeck } from './decks.js';
-import { eventsRoute } from './events.js';
-import { deckPreview } from './deck-preview.js';
+import { eventsRoute, loadEventPreview } from './events.js';
+import { deckPreview, eventPreview } from './deck-preview.js';
 import { cardEditorRoute } from './card-editor.js';
+
+function firstQueryCardName(params) {
+  for (const key of ['deck', 'res']) {
+    const encoded = params.get(key);
+    if (!encoded) continue;
+    try {
+      const part = atob(encoded).split(';')[0];
+      const sep = part?.lastIndexOf(':') ?? -1;
+      if (sep > 0) return part.slice(0, sep);
+    } catch {}
+  }
+  return null;
+}
 
 export default {
   async fetch(request, env) {
@@ -45,18 +59,49 @@ export default {
           ?? await cardEditorRoute(request, env, url)
           ?? json({ error: 'Not found.' }, 404);
       }
-      if (legacyMode(path) || path === '/share' || path.startsWith('/share/')) {
+      if (legacyMode(path) || path === '/share' || path.startsWith('/share/') || path === '/events' || path.startsWith('/events/')) {
         const html = await env.ASSETS.fetch(new Request(new URL('/', url), request));
         const shared = /^\/share\/([a-f0-9]{64})$/.exec(path);
         if (shared && request.method === 'GET' && url.origin === env.APP_ORIGIN) {
-          const deck = await loadSharedDeck(env, shared[1]);
+          const deck = env.DB ? await loadSharedDeck(env, shared[1]) : null;
+          if (deck) {
+            const coverPath = deck.cover || Object.keys(deck.contents?.main || {})[0] || Object.keys(deck.contents?.resource || {})[0];
+            if (coverPath && deck.catalogSha) deck.imageUrl = eventArtworkUrl(env, deck.catalogSha, coverPath);
+          }
           return deckPreview(html, deck, env.APP_ORIGIN, path);
         }
         if (path === '/share' && request.method === 'GET' && url.origin === env.APP_ORIGIN) {
           const name = (url.searchParams.get('name') || '').trim().slice(0, 80);
           const desc = (url.searchParams.get('desc') || '').trim().slice(0, 200);
           const mode = url.searchParams.get('mode') || 'normal';
-          return deckPreview(html, { name: name || 'Shared deck', description: desc, mode }, env.APP_ORIGIN, path + url.search);
+          let cover = null;
+          let catalogSha = null;
+          let imageUrl = null;
+          const firstName = firstQueryCardName(url.searchParams);
+          if (firstName && env.DB) {
+            try {
+              const record = await latestCatalogRecord(env);
+              if (record?.catalog) {
+                const catalog = JSON.parse(record.catalog);
+                const pool = [...Object.values(catalog.decks || {}).flat(), ...(catalog.resources || [])];
+                const match = pool.find(card => card?.name === firstName);
+                if (match) {
+                  cover = identity(match);
+                  catalogSha = record.sha;
+                  imageUrl = eventArtworkUrl(env, record.sha, cover);
+                }
+              }
+            } catch {}
+          }
+          return deckPreview(html, { name: name || 'Shared deck', description: desc, mode, cover, catalogSha, imageUrl }, env.APP_ORIGIN, path + url.search);
+        }
+        const eventMatch = /^\/events\/([a-f0-9]{64})$/.exec(path);
+        if (eventMatch && request.method === 'GET' && url.origin === env.APP_ORIGIN) {
+          const event = env.DB ? await loadEventPreview(env, eventMatch[1]) : null;
+          return eventPreview(html, event, env.APP_ORIGIN, path);
+        }
+        if ((path === '/events' || path === '/events/') && request.method === 'GET' && url.origin === env.APP_ORIGIN) {
+          return eventPreview(html, { isIndex: true }, env.APP_ORIGIN, path);
         }
         return html;
       }
