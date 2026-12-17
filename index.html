@@ -8,39 +8,79 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Outfit:wght@600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="shared/pages.css">
 </head>
 <body>
 
 <header>
-  <div class="header-brand">
+  <a class="header-brand" href="/">
     <h1>Lifestitchr Atlas</h1>
-    <span class="header-subtitle">Deckbuilder</span>
-  </div>
-  <div id="atlas-modes"></div>
-  <nav id="header-nav" aria-label="Atlas">
-    <button class="nav-tab active" data-tab="All">Main Deck</button>
-    <button class="nav-tab" data-tab="Resource">Resource Deck</button>
-    <a href="#packs" class="nav-tab packs-link" hidden aria-controls="packs-view">Packs</a>
+  </a>
+  <nav class="atlas-sections" aria-label="Atlas">
+    <a id="atlas-back" href="/" aria-current="page">Deckbuilder</a>
+    <a id="my-decks" href="/decks">My Decks</a>
+    <a id="atlas-events" href="/events">Tournaments</a>
   </nav>
+  <div class="atlas-identity">
+    <details id="atlas-menu" hidden>
+      <summary aria-label="Admin menu">Admin</summary>
+      <div class="atlas-menu-links">
+        <a id="cards-admin-link" href="/admin/cards">Card editor</a>
+        <a id="accounts-admin-link" href="/admin/accounts">Accounts</a>
+      </div>
+    </details>
+    <button id="account-toggle" type="button" aria-haspopup="dialog" hidden>
+      <span class="account-avatar-slot" aria-hidden="true">
+        <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6">
+          <circle cx="10" cy="6.5" r="2.5"/><path d="M5 16v-1.5a5 5 0 0 1 10 0V16"/>
+        </svg>
+      </span>
+      <span class="account-toggle-label">Sign in</span>
+    </button>
+  </div>
 </header>
 
+<main id="atlas-page" hidden></main>
+<div id="tournament-banner" hidden>
+  <div class="tournament-banner__info">
+    <span class="tournament-banner__label">Tournament</span>
+    <strong id="tournament-banner-title"></strong>
+    <span id="tournament-banner-mode" class="atlas-pill" data-tone="accent"></span>
+    <span id="tournament-banner-meta" class="tournament-banner__meta"></span>
+  </div>
+  <div class="tournament-banner__actions">
+    <button id="tournament-submit" type="button" class="atlas-primary">Submit deck</button>
+    <button id="tournament-exit" type="button" class="atlas-ghost">Back to tournament</button>
+  </div>
+</div>
 <div id="layout">
   <div id="browser">
+    <div class="builder-bar">
+      <div class="builder-format">
+        <div id="atlas-modes"></div>
+      </div>
+      <nav id="header-nav" aria-label="Deck sections">
+        <button class="nav-tab active" type="button" data-tab="All">Main Deck</button>
+        <button class="nav-tab" type="button" data-tab="Resource">Resource Deck</button>
+        <a href="#packs" class="nav-tab packs-link" hidden aria-controls="packs-view">Open packs</a>
+      </nav>
+    </div>
     <section id="packs-view" class="pack-experience" aria-label="Packs" hidden></section>
     <div id="filter-row"></div>
     <div id="grid-wrap">
       <div id="grid-meta">
         <span id="results-count"></span>
+        <span id="catalog-status" role="status" hidden>Showing saved card data</span>
         <button id="copy-opened-pool" type="button" hidden>Copy opened pool</button>
       </div>
       <div id="grid"></div>
       <div id="keyboard-hints" aria-hidden="true">
-        <span class="hint-item"><kbd>Z</kbd> or <kbd>Alt</kbd> - preview card</span>
+        <span class="hint-item"><kbd>Z</kbd> or <kbd>Alt</kbd> Preview</span>
         <span class="hint-sep">·</span>
-        <span class="hint-item"><kbd>Scroll</kbd> - resize preview</span>
+        <span class="hint-item"><kbd>Scroll</kbd> Resize</span>
       </div>
       <div id="touch-hints" aria-hidden="true">
-        <span class="hint-item">Long press a card to preview</span>
+        <span class="hint-item">Hold to preview</span>
       </div>
     </div>
   </div>
@@ -50,13 +90,20 @@
   <aside id="sidebar" aria-labelledby="sidebar-title">
     <div id="sidebar-top">
       <div class="sidebar-heading">
-        <h2 id="sidebar-title">Your Deck</h2>
+        <h2 id="sidebar-title">Main deck</h2>
         <div id="deck-type-counts" hidden></div>
       </div>
       <div class="sidebar-meta">
         <span id="card-total">0 cards</span>
       </div>
       <button type="button" id="drawer-close" class="drawer-close" aria-label="Close deck panel">×</button>
+    </div>
+    <div id="active-deck-bar" hidden>
+      <div class="active-deck-meta">
+        <span id="active-deck-name"></span>
+        <span id="active-deck-sync" class="atlas-pill"></span>
+      </div>
+      <button id="active-deck-detach" type="button" title="Edit as an unsaved deck" aria-label="Stop editing saved deck">×</button>
     </div>
     <div id="deck-progress" role="progressbar" aria-valuemin="0" aria-valuemax="40" aria-valuenow="0">
       <div id="deck-progress-fill"></div>
@@ -65,22 +112,22 @@
       <h3 id="starter-title">Starter decks</h3>
       <div class="starter-deck-grid">
       <button type="button" class="starter-deck-option starter-deck-H" data-deck="Heart">
-        <span class="starter-emblem"><img src="tokens/heart.png" alt="Heart"></span>
+        <span class="starter-emblem"><img src="/tokens/heart.png" alt="Heart"></span>
         <span class="starter-option-name">Thrill of the Hunt</span>
         <span class="starter-availability" aria-hidden="true"></span>
       </button>
       <button type="button" class="starter-deck-option starter-deck-Br" data-deck="Brain">
-        <span class="starter-emblem"><img src="tokens/brain.png" alt="Brain"></span>
+        <span class="starter-emblem"><img src="/tokens/brain.png" alt="Brain"></span>
         <span class="starter-option-name">Academia</span>
         <span class="starter-availability" aria-hidden="true"></span>
       </button>
       <button type="button" class="starter-deck-option starter-deck-S" data-deck="Soul">
-        <span class="starter-emblem"><img src="tokens/soul.png" alt="Soul"></span>
+        <span class="starter-emblem"><img src="/tokens/soul.png" alt="Soul"></span>
         <span class="starter-option-name">Burn Fast, Burn Bright</span>
         <span class="starter-availability" aria-hidden="true"></span>
       </button>
       <button type="button" class="starter-deck-option starter-deck-E" data-deck="Eye">
-        <span class="starter-emblem"><img src="tokens/eye.png" alt="Eye"></span>
+        <span class="starter-emblem"><img src="/tokens/eye.png" alt="Eye"></span>
         <span class="starter-option-name">And Then There Was One</span>
         <span class="starter-availability" aria-hidden="true"></span>
       </button>
@@ -96,54 +143,58 @@
             <path d="M26 31v8M22 35h8" stroke="currentColor" stroke-opacity="0.5" stroke-width="1.5" stroke-linecap="round"/>
           </svg>
         </div>
-        <p>Tap or click cards to add them to your deck</p>
       </div>
       <div id="deck-list"></div>
     </div>
     <div id="sidebar-bottom">
-      <div class="sidebar-btn-row">
-        <button id="share-btn" type="button">Share Deck</button>
-        <button id="atlas-download" type="button" hidden>Download atlas</button>
+      <div class="sidebar-btn-row sidebar-btn-row--primary">
+        <button id="save-current-deck" class="atlas-primary" type="button" aria-haspopup="dialog" disabled>Save deck</button>
+        <button id="export-btn" type="button" disabled>TTSim Export</button>
+        <button id="export-resource-btn" type="button" disabled hidden>TTSim Export</button>
       </div>
       <div id="atlas-link-row">
         <input id="atlas-link-input" type="text" readonly aria-label="Atlas image link">
         <button id="atlas-link-copy" type="button">Copy</button>
       </div>
-      <div class="sidebar-btn-row">
+      <div class="sidebar-btn-row sidebar-btn-row--secondary">
+        <button id="share-btn" type="button">Share Deck</button>
+        <button id="atlas-download" type="button" hidden>Download atlas</button>
         <button id="clear-btn" type="button">Clear deck</button>
-        <button id="export-btn" type="button" disabled>Get TTSim Link</button>
-        <button id="export-resource-btn" type="button" disabled hidden>Copy Resource Link</button>
       </div>
     </div>
   </aside>
 </div>
 
 <button id="deck-fab" type="button" aria-label="Open deck panel" hidden>
-  Deck <span id="deck-fab-count">0</span>
+  Your deck <span id="deck-fab-count">0</span>
 </button>
 
-<p id="storage-note" role="status" hidden>Storage unavailable. Keep this tab open to retain new cards.</p>
-<dialog id="shared-limited-deck" aria-labelledby="shared-deck-title" aria-describedby="shared-deck-note">
-  <h2 id="shared-deck-title">Shared Limited deck</h2>
-  <p id="shared-deck-note" class="shared-deck-note" role="status">Read-only deck list</p>
-  <div class="shared-deck-lists">
-    <section>
-      <h3>Main deck</h3>
-      <ul data-shared-section="main"></ul>
-    </section>
-    <section>
-      <h3>Resource deck</h3>
-      <ul data-shared-section="resource"></ul>
-    </section>
-  </div>
-  <form method="dialog" class="shared-deck-actions">
-    <button class="shared-deck-close" autofocus>Close</button>
-    <button type="button" class="shared-deck-import">Import into my Limited deck</button>
-    <button type="button" class="shared-deck-confirm" hidden>Replace Limited deck</button>
-  </form>
-</dialog>
+<p id="storage-note" role="status" hidden>Storage unavailable. Changes won't persist after closing this tab.</p>
 <div id="toast-container" aria-live="polite" aria-atomic="true"></div>
 
+<dialog id="account-dialog" class="atlas-dialog" aria-labelledby="account-title">
+  <header class="atlas-dialog-heading">
+    <h2 id="account-title">Atlas account</h2>
+    <form method="dialog"><button type="submit" class="atlas-modal-x" aria-label="Close">×</button></form>
+  </header>
+  <div id="account-profile-preview" class="account-profile-card" hidden>
+    <div id="account-profile-avatar" class="account-profile-avatar" aria-hidden="true"></div>
+    <div class="account-profile-meta">
+      <strong id="account-profile-name"></strong>
+      <span id="account-profile-role" class="atlas-pill"></span>
+    </div>
+  </div>
+  <p id="account-status" role="status"></p>
+  <a id="discord-signin" href="/api/auth/discord">Sign in with Discord</a>
+  <form id="account-controls" hidden>
+    <label>Display name <input id="account-name" maxlength="80" required></label>
+    <div class="atlas-dialog-actions">
+      <button value="save" class="atlas-primary">Save profile</button>
+      <button value="logout" formnovalidate>Sign out</button>
+    </div>
+  </form>
+</dialog>
 <script type="module" src="/app.js"></script>
+<script type="module" src="/shared/account-menu.js"></script>
 </body>
 </html>
