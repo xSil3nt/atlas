@@ -19,29 +19,30 @@ test('legacy routes, share links, and event routes use the Atlas entry while ret
   }
 });
 
-test('Worker upload forwards the maximum-size sheet and checks the public original', async () => {
+test('Worker upload forwards the maximum-size sheet to ImgBB and checks the hosted image', async () => {
   const bytes = new Uint8Array(MAX_ATLAS_UPLOAD_BYTES);
   bytes.set([137, 80, 78, 71, 13, 10, 26, 10]);
   const upload = () => new Request(origin + '/api/atlas-upload', {
     method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: bytes,
   });
-  const url = 'https://iili.io/atlas.png';
-  const env = { FREEIMAGE_HOST_API_KEY: 'fixture' };
-  let altered = false;
+  const url = 'https://i.ibb.co/maxsheet/atlas.png';
+  const env = { IMGBB_KEY: 'fixture' };
+  let badReadback = false;
   const provider = async (destination, init) => {
-    assert.equal(init.redirect, 'error');
+    assert.equal(init.redirect, 'manual');
     if (init.method === 'POST') {
-      assert.equal(destination, 'https://freeimage.host/api/1/upload');
-      assert.equal(init.body.get('source').size, MAX_ATLAS_UPLOAD_BYTES);
-      return Response.json({ status_code: 200, image: { url } });
+      assert.equal(destination, 'https://api.imgbb.com/1/upload');
+      assert.equal(init.body.get('key'), 'fixture');
+      assert.equal(init.body.get('image').size, MAX_ATLAS_UPLOAD_BYTES);
+      return Response.json({ success: true, status: 200, data: { url, image: { url } } });
     }
     assert.equal(String(destination), url);
-    const file = bytes.slice();
-    if (altered) file[file.length - 1] = 1;
-    return new Response(file, { headers: { 'Content-Type': 'image/png' } });
+    return badReadback
+      ? new Response('<html>not an image</html>', { headers: { 'Content-Type': 'text/html' } })
+      : new Response(bytes.slice(0, 64), { headers: { 'Content-Type': 'image/png' } });
   };
   assert.deepEqual(await (await uploadAtlas(upload(), env, provider)).json(), { url });
-  altered = true;
+  badReadback = true;
   await assert.rejects(uploadAtlas(upload(), env, provider), { status: 502 });
 });
 
@@ -60,4 +61,21 @@ test('maintenance flag pauses writes before using D1', async () => {
   assert.equal(upload.status, 503);
   const me = await worker.fetch(new Request(origin + '/api/me'), env);
   assert.deepEqual(await me.json(), { user: null });
+});
+
+test('ImgBB upload rejects unexpected hosts and returns 502 on provider failure', async () => {
+  const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4]);
+  const makeRequest = () => new Request(origin + '/api/atlas-upload', {
+    method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: bytes,
+  });
+  const env = { IMGBB_KEY: 'bb-key' };
+
+  await assert.rejects(uploadAtlas(makeRequest(), env, async destination => {
+    if (destination === 'https://api.imgbb.com/1/upload') {
+      return Response.json({ success: true, status: 200, data: { url: 'https://evil.example/atlas.png' } });
+    }
+    throw new Error('should not fetch unexpected host');
+  }), { status: 502 });
+
+  await assert.rejects(uploadAtlas(makeRequest(), env, async () => Response.json({ error: 'down' }, { status: 500 })), { status: 502 });
 });

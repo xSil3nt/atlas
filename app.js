@@ -1222,14 +1222,11 @@ async function buildAtlasBlob(imageUrls, backUrl = null) {
     ctx.drawImage(backImg, (last % ATLAS_COLS) * cardW, Math.floor(last / ATLAS_COLS) * cardH, cardW, cardH);
   }
 
-  const encode = (type, quality) => new Promise(resolve => atlas.toBlob(resolve, type, quality));
-  const png = await encode("image/png");
-  if (png?.size > 0 && png.size <= MAX_ATLAS_UPLOAD_BYTES) return png;
-  for (const quality of [0.92, 0.8, 0.65, 0.45]) {
-    const jpeg = await encode("image/jpeg", quality);
-    if (jpeg?.size > 0 && jpeg.size <= MAX_ATLAS_UPLOAD_BYTES) return jpeg;
+  const blob = await new Promise(resolve => atlas.toBlob(resolve, "image/jpeg", 0.92));
+  if (!blob || blob.size === 0 || blob.size > MAX_ATLAS_UPLOAD_BYTES) {
+    throw new Error("The atlas is too large to upload.");
   }
-  throw new Error("The atlas is too large to upload.");
+  return blob;
 }
 
 function showAtlasLink(url) {

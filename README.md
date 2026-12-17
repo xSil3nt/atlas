@@ -33,7 +33,7 @@ npm run dev:worker
 - `APP_ORIGIN` — Base origin for the worker (for local dev: `http://127.0.0.1:8787`)
 - `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` — Discord OAuth credentials
 - `GITHUB_APP_ID`, `GITHUB_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_COMMIT_AUTHORS` — GitHub App credentials for live card editing
-- `FREEIMAGE_HOST_API_KEY` — Image host key for `/api/atlas-upload`
+- `IMGBB_KEY` — Image host key for `/api/atlas-upload` (local download is used as fallback)
 - `ATLAS_PAUSE_WRITES` — Set to `1` to pause write operations
 
 ## Scripts
@@ -41,5 +41,28 @@ npm run dev:worker
 - `npm test` — Run all unit and integration tests (`node --experimental-sqlite --test tests/*.test.js`)
 - `npm run build` — Build the frontend bundle into `dist/`
 - `npm run build:worker` — Build frontend and bundle the fallback card catalog
+- `npm run db:remote` — Apply D1 migrations remotely to the configured `DB` binding
 - `npm run deploy:check` — Build worker bundle and run `wrangler deploy --dry-run`
+- `npm run deploy` — Build worker bundle and deploy to Cloudflare Workers (`wrangler.jsonc`)
+- `npm run deploy:sandbox` — Build worker bundle and deploy to the sandbox worker (`.wrangler/atlas-sandbox.json`)
 - `npm run sandbox:config` — Generate sandbox Wrangler config from `ATLAS_SANDBOX_*` env vars
+
+## Cloudflare Deployment
+
+`wrangler.jsonc` currently targets `https://atlasv2.shazin.dev` (with `"keep_vars": true` so secrets and dashboard-managed variables are preserved across `wrangler deploy` runs).
+
+1. Ensure Wrangler is authenticated (`npx wrangler login`) with zone, DNS/SSL, and Workers Routes scopes (`zone:read`, `workers_routes:write`, `ssl_certs:write`).
+2. Apply remote D1 migrations to `atlas-prod`:
+   ```sh
+   npm run db:remote
+   ```
+3. Configure secrets and variables on `atlas-v2` (`DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `GITHUB_APP_ID`, `GITHUB_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_COMMIT_AUTHORS`, `IMGBB_KEY`).
+4. Build and deploy:
+   ```sh
+   npm run deploy
+   ```
+5. Bootstrap the initial Admin accounts after signing in with Discord:
+   ```sh
+   ATLAS_BOOTSTRAP_ALLOW_REMOTE=1 node scripts/bootstrap-admins.mjs --remote
+   ```
+6. When ready to cut over `atlas.shazin.dev` from v1, update `routes[0].pattern` and `vars.APP_ORIGIN` in `wrangler.jsonc` to `atlas.shazin.dev` / `https://atlas.shazin.dev`, remove the old `atlas.shazin.dev` CNAME record if required by Custom Domains, and re-run `npm run deploy`.
