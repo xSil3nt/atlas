@@ -285,3 +285,65 @@ test('3-player tournament edit whose only downstream match is an auto-bye skips 
   assert.equal(editedData.matches.find(m => m.matchId === 'L1-1').winnerId, ids.p2);
   assert.equal(editedData.matches.find(m => m.matchId === 'L2-1').player2Id, ids.p2);
 });
+
+test('custom seeding updates preview bracket, persists into live start, and rejects invalid/non-admin/live edits', async () => {
+  const f = await fixture();
+  const created = await (await call(f, '/api/events', 'admin', 'POST', { title: 'Custom Seed Open', mode: 'normal' })).json();
+  const eventId = created.event.id;
+
+  await call(f, `/api/events/${eventId}/join`, 'p1', 'POST');
+  await call(f, `/api/events/${eventId}/join`, 'p2', 'POST');
+  await call(f, `/api/events/${eventId}/join`, 'p3', 'POST');
+  await call(f, `/api/events/${eventId}/join`, 'p4', 'POST');
+
+  // Non-admin cannot edit seeds
+  assert.equal((await call(f, `/api/events/${eventId}`, 'p1', 'PATCH', {
+    seeds: [ids.p4, ids.p3, ids.p2, ids.p1],
+  })).status, 403);
+
+  // Invalid seed arrays rejected without mutating existing seeds
+  for (const badSeeds of [
+    [ids.p1, ids.p2, ids.p3],
+    [ids.p1, ids.p1, ids.p2, ids.p3],
+    [ids.p1, ids.p2, ids.p3, 'f'.repeat(64)],
+  ]) {
+    assert.equal((await call(f, `/api/events/${eventId}`, 'admin', 'PATCH', { seeds: badSeeds })).status, 400);
+  }
+  const intact = await (await call(f, `/api/events/${eventId}`, 'admin')).json();
+  assert.deepEqual(intact.players.map(p => [p.userId, p.seed]), [
+    [ids.p1, 1],
+    [ids.p2, 2],
+    [ids.p3, 3],
+    [ids.p4, 4],
+  ]);
+
+  // Valid custom seed order updates seeds and bracket preview
+  const customOrder = [ids.p4, ids.p2, ids.p1, ids.p3];
+  const patched = await call(f, `/api/events/${eventId}`, 'admin', 'PATCH', { seeds: customOrder });
+  assert.equal(patched.status, 200);
+  const patchedData = await patched.json();
+  assert.deepEqual(patchedData.players.map(p => [p.userId, p.seed]), [
+    [ids.p4, 1],
+    [ids.p2, 2],
+    [ids.p1, 3],
+    [ids.p3, 4],
+  ]);
+  assert.equal(patchedData.matches.find(m => m.matchId === 'W1-1').isPreview, true);
+  assert.equal(patchedData.matches.find(m => m.matchId === 'W1-1').player1Id, ids.p4);
+  assert.equal(patchedData.matches.find(m => m.matchId === 'W1-1').player2Id, ids.p3);
+  assert.equal(patchedData.matches.find(m => m.matchId === 'W1-2').player1Id, ids.p2);
+  assert.equal(patchedData.matches.find(m => m.matchId === 'W1-2').player2Id, ids.p1);
+
+  // Starting tournament preserves custom seed matchups in live bracket
+  const started = await (await call(f, `/api/events/${eventId}/start`, 'admin', 'POST')).json();
+  assert.equal(started.event.status, 'live');
+  assert.equal(started.matches.find(m => m.matchId === 'W1-1').player1Id, ids.p4);
+  assert.equal(started.matches.find(m => m.matchId === 'W1-1').player2Id, ids.p3);
+  assert.equal(started.matches.find(m => m.matchId === 'W1-2').player1Id, ids.p2);
+  assert.equal(started.matches.find(m => m.matchId === 'W1-2').player2Id, ids.p1);
+
+  // Seed edits rejected once live
+  assert.equal((await call(f, `/api/events/${eventId}`, 'admin', 'PATCH', {
+    seeds: [ids.p1, ids.p2, ids.p3, ids.p4],
+  })).status, 409);
+});

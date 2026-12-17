@@ -4,6 +4,7 @@ import { identity } from './inventory.js';
 import { RESOURCES } from './catalog.js';
 import { el as domEl, isAdminUser, modeLabel, pill, tokenIcon } from './dom.js';
 import { MODE_DETAILS } from './modes.js';
+import { buildOptimisticSeedDetail, isInitialSeedMatch, reorderSeeds, resolveListDropTarget, swapSeeds } from './seeding.js';
 import { chooseDialog, confirmDialog } from './ui-dialogs.js';
 
 const el = (tag, text, className) => domEl(tag, { className, text });
@@ -65,6 +66,25 @@ function matchHeading(match, maxWinnerRound, maxLoserRound) {
   return match.round === maxLoserRound ? 'Losers Finals' : `Losers · Round ${match.round}`;
 }
 
+function createGripIcon(className) {
+  const wrap = el('span', null, className);
+  wrap.setAttribute('aria-hidden', 'true');
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 12 16');
+  svg.setAttribute('width', '12');
+  svg.setAttribute('height', '16');
+  svg.setAttribute('fill', 'currentColor');
+  for (const [cx, cy] of [[3.5, 3], [8.5, 3], [3.5, 8], [8.5, 8], [3.5, 13], [8.5, 13]]) {
+    const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    dot.setAttribute('cx', String(cx));
+    dot.setAttribute('cy', String(cy));
+    dot.setAttribute('r', '1.25');
+    svg.append(dot);
+  }
+  wrap.append(svg);
+  return wrap;
+}
+
 export function mountEventDashboard(root, {
   catalog = null,
   getSavedDecks = () => [],
@@ -81,6 +101,14 @@ export function mountEventDashboard(root, {
   let lastDetailSig = '';
   let pollTimer = null;
   let stopped = false;
+  let isDragging = false;
+  let activeDragCleanup = null;
+  let deferredServerDetail = null;
+  let needsReloadAfterDrag = false;
+  let detailVersion = 0;
+  let pendingSeedOrder = null;
+  let seedSavePromise = null;
+  let seedSaveHadError = false;
 
   const catalogMaps = (() => {
     const cards = [
@@ -122,12 +150,99 @@ export function mountEventDashboard(root, {
     return button;
   }
 
+  function cancelActiveDrag() {
+    try {
+      activeDragCleanup?.();
+    } finally {
+      activeDragCleanup = null;
+      isDragging = false;
+    }
+  }
+
+  function resetSeedSession() {
+    cancelActiveDrag();
+    pendingSeedOrder = null;
+    deferredServerDetail = null;
+    needsReloadAfterDrag = false;
+    detailVersion += 1;
+  }
+
+  async function waitForSeedSave() {
+    if (seedSavePromise) await seedSavePromise;
+    return !seedSaveHadError;
+  }
+
+  function reconcileAfterDrag() {
+    if (needsReloadAfterDrag) {
+      needsReloadAfterDrag = false;
+      loadDetail(true);
+    } else if (deferredServerDetail && deferredServerDetail.event?.id === selectedId) {
+      const next = deferredServerDetail;
+      deferredServerDetail = null;
+      detailVersion += 1;
+      applyDetail(next);
+    }
+  }
+
+  function commitSeedOrder(eventId, nextIds) {
+    if (!currentDetail || currentDetail.event?.id !== eventId || currentDetail.event?.status !== 'open') return;
+    const optimistic = buildOptimisticSeedDetail(currentDetail, nextIds);
+    if (!optimistic) return;
+
+    detailVersion += 1;
+    deferredServerDetail = null;
+    needsReloadAfterDrag = false;
+    applyDetail(optimistic);
+    pendingSeedOrder = { eventId, seeds: [...nextIds] };
+    if (seedSavePromise) return;
+
+    seedSaveHadError = false;
+    seedSavePromise = (async () => {
+      try {
+        while (pendingSeedOrder && !stopped) {
+          const job = pendingSeedOrder;
+          pendingSeedOrder = null;
+          if (job.eventId !== selectedId) break;
+          const payload = await accountRequest(`/api/events/${encodeURIComponent(job.eventId)}`, {
+            method: 'PATCH',
+            body: { seeds: job.seeds },
+          });
+          if (stopped || job.eventId !== selectedId) break;
+          showMessage('');
+          if (!pendingSeedOrder) {
+            if (isDragging) {
+              deferredServerDetail = payload;
+            } else {
+              detailVersion += 1;
+              applyDetail(payload);
+            }
+          }
+        }
+      } catch (error) {
+        pendingSeedOrder = null;
+        seedSaveHadError = true;
+        if (!stopped) {
+          showMessage(error.message);
+          if (isDragging) needsReloadAfterDrag = true;
+          else await loadDetail(true);
+        }
+      } finally {
+        seedSavePromise = null;
+      }
+    })();
+  }
+
   async function mutate(path, { method = 'POST', body } = {}) {
+    detailVersion += 1;
     try {
       const payload = await accountRequest(path, { method, body });
       showMessage('');
-      if (payload?.event) applyDetail(payload);
-      else await loadDetail(true);
+      if (payload?.event) {
+        detailVersion += 1;
+        applyDetail(payload);
+      } else {
+        await loadDetail(true);
+      }
       await loadEvents();
       return payload;
     } catch (error) {
@@ -146,11 +261,17 @@ export function mountEventDashboard(root, {
 
   async function loadDetail(force = false) {
     if (!selectedId) return;
+    if (!force && (isDragging || seedSavePromise || pendingSeedOrder)) return;
     const requestedId = selectedId;
+    const versionAtStart = detailVersion;
     try {
       const data = await accountRequest(`/api/events/${encodeURIComponent(requestedId)}`);
-      if (stopped || requestedId !== selectedId) return;
-      if (force) lastDetailSig = '';
+      if (stopped || requestedId !== selectedId || isDragging) return;
+      if (!force && detailVersion !== versionAtStart) return;
+      if (force) {
+        lastDetailSig = '';
+        detailVersion += 1;
+      }
       applyDetail(data);
     } catch (error) {
       if (stopped || requestedId !== selectedId) return;
@@ -199,6 +320,7 @@ export function mountEventDashboard(root, {
         for (const event of matching) {
           const card = el('article', null, 'event-dashboard__event');
           const button = makeButton('', async () => {
+            resetSeedSession();
             selectedId = event.id;
             history.pushState({ atlasEvent: event.id }, '', `/events/${event.id}`);
             lastDetailSig = '';
@@ -365,8 +487,10 @@ export function mountEventDashboard(root, {
     const url = `/api/events/${encodeURIComponent(event.id)}/matches/${encodeURIComponent(match.matchId)}/resolve`;
 
     try {
+      detailVersion += 1;
       const res = await accountRequest(url, { method: 'POST', body: { winnerId } });
       showMessage('');
+      detailVersion += 1;
       applyDetail(res);
       await loadEvents();
     } catch (error) {
@@ -386,12 +510,306 @@ export function mountEventDashboard(root, {
     }
   }
 
+  function createAutoScroller(scrollContainer, onScroll) {
+    let rafId = 0;
+    let active = false;
+    let lastClientY = 0;
+
+    const tick = () => {
+      rafId = 0;
+      if (!active || !scrollContainer) return;
+      const rect = scrollContainer === document.documentElement || scrollContainer === document.body
+        ? { top: 0, bottom: window.innerHeight }
+        : scrollContainer.getBoundingClientRect();
+      const edge = 56;
+      let delta = 0;
+      if (lastClientY < rect.top + edge) {
+        const ratio = Math.min(1, (rect.top + edge - lastClientY) / edge);
+        delta = -Math.ceil(ratio * 14);
+      } else if (lastClientY > rect.bottom - edge) {
+        const ratio = Math.min(1, (lastClientY - (rect.bottom - edge)) / edge);
+        delta = Math.ceil(ratio * 14);
+      }
+      if (delta !== 0) {
+        const before = scrollContainer.scrollTop;
+        scrollContainer.scrollTop += delta;
+        if (scrollContainer.scrollTop !== before) onScroll?.();
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+
+    return {
+      update(clientY) {
+        lastClientY = clientY;
+        if (!active && scrollContainer) {
+          active = true;
+          rafId = requestAnimationFrame(tick);
+        }
+      },
+      stop() {
+        active = false;
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      },
+    };
+  }
+
+  function startPointerDrag({ pointerId, startX, startY, onStart, onMove, onEnd }) {
+    let started = false;
+    let lastX = startX;
+    let lastY = startY;
+    const dragAc = new AbortController();
+    let autoScroller = null;
+
+    const finish = commit => {
+      dragAc.abort();
+      autoScroller?.stop();
+      autoScroller = null;
+      document.body.classList.remove('is-dragging-seeds');
+      const didStart = started;
+      started = false;
+      isDragging = false;
+      if (activeDragCleanup === cancel) activeDragCleanup = null;
+      onEnd({ didStart, commit });
+    };
+
+    const cancel = () => finish(false);
+    activeDragCleanup = cancel;
+
+    const onAutoScroll = () => {
+      if (started) onMove(lastX, lastY);
+    };
+
+    window.addEventListener('pointermove', evt => {
+      if (evt.pointerId !== pointerId) return;
+      lastX = evt.clientX;
+      lastY = evt.clientY;
+      if (!started) {
+        if (Math.hypot(lastX - startX, lastY - startY) < 5) return;
+        started = true;
+        isDragging = true;
+        document.body.classList.add('is-dragging-seeds');
+        try { window.getSelection()?.removeAllRanges(); } catch {}
+        onStart();
+        const scrollContainer = root.closest('#atlas-page') || document.scrollingElement || document.documentElement;
+        autoScroller = createAutoScroller(scrollContainer, onAutoScroll);
+      } else {
+        evt.preventDefault();
+      }
+      autoScroller?.update(lastY);
+      onMove(lastX, lastY);
+    }, { signal: dragAc.signal });
+
+    window.addEventListener('pointerup', evt => {
+      if (evt.pointerId === pointerId) finish(true);
+    }, { signal: dragAc.signal });
+
+    window.addEventListener('pointercancel', evt => {
+      if (evt.pointerId === pointerId) finish(false);
+    }, { signal: dragAc.signal });
+
+    window.addEventListener('blur', () => finish(false), { signal: dragAc.signal });
+
+    window.addEventListener('keydown', evt => {
+      if (evt.key === 'Escape') {
+        evt.preventDefault();
+        finish(false);
+      }
+    }, { signal: dragAc.signal });
+  }
+
+  function attachRosterDrag(rosterList, event, players) {
+    rosterList.addEventListener('pointerdown', evt => {
+      if (isDragging || !evt.isPrimary || (evt.pointerType === 'mouse' && evt.button !== 0)) return;
+      if (evt.target.closest('button, a, input, select, textarea')) return;
+      const row = evt.target.closest('li.is-draggable');
+      if (!row) return;
+      const isTouch = evt.pointerType === 'touch';
+      if (isTouch && !evt.target.closest('.event-dashboard__drag-handle')) return;
+      if (isTouch) evt.preventDefault();
+
+      const fromIndex = Number(row.dataset.index);
+      if (!Number.isInteger(fromIndex) || fromIndex < 0 || fromIndex >= players.length) return;
+      const player = players[fromIndex];
+      const rowRect = row.getBoundingClientRect();
+      const offsetX = evt.clientX - rowRect.left;
+      const offsetY = evt.clientY - rowRect.top;
+
+      let targetIndex = fromIndex;
+      let ghost = null;
+      let ghostSeed = null;
+      let indicatedRow = null;
+      let indicatedClass = '';
+
+      const clearIndicator = () => {
+        if (indicatedRow && indicatedClass) indicatedRow.classList.remove(indicatedClass);
+        indicatedRow = null;
+        indicatedClass = '';
+      };
+
+      startPointerDrag({
+        pointerId: evt.pointerId,
+        startX: evt.clientX,
+        startY: evt.clientY,
+        onStart() {
+          row.classList.add('is-dragging');
+          ghost = el('div', null, 'event-dashboard__drag-ghost');
+          ghost.style.width = `${rowRect.width}px`;
+          ghostSeed = el('span', `#${fromIndex + 1}`, 'event-dashboard__seed');
+          ghost.append(
+            createGripIcon('event-dashboard__drag-handle'),
+            ghostSeed,
+            el('span', player?.name || 'Player', 'event-dashboard__entrant-name'),
+          );
+          document.body.append(ghost);
+        },
+        onMove(clientX, clientY) {
+          if (!ghost) return;
+          ghost.style.transform = `translate3d(${clientX - offsetX}px, ${clientY - offsetY}px, 0)`;
+          const rows = [...rosterList.querySelectorAll(':scope > li.is-draggable')];
+          const rects = rows.map(node => node.getBoundingClientRect());
+          const result = resolveListDropTarget(rects, clientY, fromIndex);
+          targetIndex = result.targetIndex;
+          clearIndicator();
+          if (result.indicatorIndex !== null && rows[result.indicatorIndex]) {
+            indicatedRow = rows[result.indicatorIndex];
+            indicatedClass = result.edge === 'after' ? 'is-drop-after' : 'is-drop-before';
+            indicatedRow.classList.add(indicatedClass);
+          }
+          if (ghostSeed) {
+            ghostSeed.textContent = `#${targetIndex + 1}`;
+            ghostSeed.classList.toggle('is-target-changed', targetIndex !== fromIndex);
+          }
+        },
+        onEnd({ didStart, commit }) {
+          clearIndicator();
+          row.classList.remove('is-dragging');
+          ghost?.remove();
+          ghost = null;
+          ghostSeed = null;
+          if (!didStart) return;
+          if (commit && targetIndex !== fromIndex) {
+            const nextOrder = reorderSeeds(players.map(p => p.userId), fromIndex, targetIndex);
+            if (nextOrder) {
+              commitSeedOrder(event.id, nextOrder);
+              return;
+            }
+          }
+          reconcileAfterDrag();
+        },
+      });
+    }, { signal: lifecycle.signal });
+  }
+
+  function attachBracketSlotDrag(section, event, players) {
+    const playerById = new Map(players.map(p => [p.userId, p]));
+    section.addEventListener('pointerdown', evt => {
+      if (isDragging || !evt.isPrimary || (evt.pointerType === 'mouse' && evt.button !== 0)) return;
+      if (evt.target.closest('button, a, input, select, textarea')) return;
+      const slot = evt.target.closest('.event-bracket-slot.is-seed-draggable');
+      if (!slot) return;
+      const isTouch = evt.pointerType === 'touch';
+      if (isTouch && !evt.target.closest('.event-bracket-slot__grip')) return;
+      if (isTouch) evt.preventDefault();
+
+      const draggedUserId = slot.dataset.seedUserId;
+      const draggedPlayer = playerById.get(draggedUserId);
+      if (!draggedPlayer) return;
+
+      const slotRect = slot.getBoundingClientRect();
+      const offsetX = evt.clientX - slotRect.left;
+      const offsetY = evt.clientY - slotRect.top;
+
+      let targetSlot = null;
+      let ghost = null;
+      let ghostSeed = null;
+
+      const clearTarget = () => {
+        if (targetSlot) targetSlot.classList.remove('is-swap-target');
+        targetSlot = null;
+      };
+
+      startPointerDrag({
+        pointerId: evt.pointerId,
+        startX: evt.clientX,
+        startY: evt.clientY,
+        onStart() {
+          slot.classList.add('is-dragging');
+          ghost = el('div', null, 'event-dashboard__drag-ghost event-dashboard__drag-ghost--slot');
+          ghost.style.width = `${slotRect.width}px`;
+          ghostSeed = el('span', `#${draggedPlayer.seed}`, 'event-dashboard__seed');
+          ghost.append(
+            createGripIcon('event-bracket-slot__grip'),
+            ghostSeed,
+            el('span', draggedPlayer.name || 'Player', 'event-bracket-slot__name'),
+          );
+          document.body.append(ghost);
+        },
+        onMove(clientX, clientY) {
+          if (!ghost) return;
+          ghost.style.transform = `translate3d(${clientX - offsetX}px, ${clientY - offsetY}px, 0)`;
+
+          const slots = [...section.querySelectorAll('.event-bracket-slot.is-seed-draggable')];
+          let hovered = null;
+          for (const candidate of slots) {
+            if (candidate.dataset.seedUserId === draggedUserId) continue;
+            const r = candidate.getBoundingClientRect();
+            if (clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) {
+              hovered = candidate;
+              break;
+            }
+          }
+
+          clearTarget();
+          if (hovered) {
+            targetSlot = hovered;
+            targetSlot.classList.add('is-swap-target');
+          }
+
+          if (ghostSeed) {
+            const targetPlayer = hovered ? playerById.get(hovered.dataset.seedUserId) : null;
+            if (targetPlayer) {
+              ghostSeed.textContent = `#${draggedPlayer.seed} → #${targetPlayer.seed}`;
+              ghostSeed.classList.add('is-target-changed');
+            } else {
+              ghostSeed.textContent = `#${draggedPlayer.seed}`;
+              ghostSeed.classList.remove('is-target-changed');
+            }
+          }
+        },
+        onEnd({ didStart, commit }) {
+          const targetUserId = targetSlot?.dataset.seedUserId || null;
+          clearTarget();
+          slot.classList.remove('is-dragging');
+          ghost?.remove();
+          ghost = null;
+          ghostSeed = null;
+          if (!didStart) return;
+          if (commit && targetUserId && targetUserId !== draggedUserId) {
+            const nextOrder = swapSeeds(players.map(p => p.userId), draggedUserId, targetUserId);
+            if (nextOrder) {
+              commitSeedOrder(event.id, nextOrder);
+              return;
+            }
+          }
+          reconcileAfterDrag();
+        },
+      });
+    }, { signal: lifecycle.signal });
+  }
+
   function renderBracket(event, matches, players, admin) {
     if (!matches.length) return null;
+    const canEditSeeds = admin && event.status === 'open' && players.length >= 2;
     const playerById = new Map(players.map(p => [p.userId, p]));
     const section = el('section', null, 'event-dashboard__section event-bracket-section');
     const head = el('div', null, 'event-bracket__header');
     head.append(el('h4', event.status === 'open' ? 'Bracket preview' : 'Bracket'));
+    if (canEditSeeds) {
+      head.append(el('span', 'Drag players to swap seeds', 'event-dashboard__seed-hint'));
+    }
     section.append(head);
 
     const visibleMatches = matches.filter(m => m.status !== 'skipped');
@@ -412,6 +830,14 @@ export function mountEventDashboard(root, {
       const player = playerById.get(playerId);
       if (match.winnerId === playerId) row.classList.add('is-winner');
       else if (match.winnerId && match.winnerId !== playerId) row.classList.add('is-loser');
+
+      const slotDraggable = canEditSeeds && Boolean(playerId) && isInitialSeedMatch(match, players.length);
+      if (slotDraggable) {
+        row.classList.add('is-seed-draggable');
+        row.dataset.seedUserId = playerId;
+        row.title = 'Drag onto another player to swap seeds';
+        row.append(createGripIcon('event-bracket-slot__grip'));
+      }
 
       if (player?.seed) row.append(el('span', String(player.seed), 'event-bracket-slot__seed'));
       row.append(el('span', player?.name || 'Player', 'event-bracket-slot__name'));
@@ -472,6 +898,8 @@ export function mountEventDashboard(root, {
     renderGroup('Winners Bracket', winners, r => (r === maxW ? 'Winners Finals' : `Winners R${r}`));
     renderGroup('Losers Bracket', losers, r => (r === maxL ? 'Losers Finals' : `Losers R${r}`));
     renderGroup('Grand Finals', finals, r => (r === 2 ? 'Grand Finals Reset' : 'Grand Finals'));
+
+    if (canEditSeeds) attachBracketSlotDrag(section, event, players);
 
     return section;
   }
@@ -668,33 +1096,42 @@ export function mountEventDashboard(root, {
       const hostControls = el('div', null, 'event-dashboard__host-controls atlas-actions');
       if (event.status === 'open') {
         const startBtn = makeButton('Start tournament', async () => {
+          const ok = await waitForSeedSave();
+          if (!ok || currentDetail?.event?.status !== 'open') return;
+          const currentPlayers = currentDetail?.players || players;
           if (event.mode !== 'pack') {
-            const missing = players.filter(p => !p.hasDeck);
+            const missing = currentPlayers.filter(p => !p.hasDeck);
             if (missing.length) {
-              const ok = await confirmDialog({
+              const okConfirm = await confirmDialog({
                 title: 'Start without all decks?',
                 message: 'These players have not submitted a deck yet:',
                 details: missing.map(p => p.name),
                 confirmLabel: 'Start anyway',
               });
-              if (!ok) return;
+              if (!okConfirm) return;
             }
           }
           await mutate(`/api/events/${encodeURIComponent(event.id)}/start`);
         }, players.length < 2);
         startBtn.className = 'atlas-primary';
 
-        const shuffleBtn = makeButton('Shuffle seeds', () => mutate(
-          `/api/events/${encodeURIComponent(event.id)}`,
-          { method: 'PATCH', body: { shuffle: true } },
-        ), players.length < 2);
+        const shuffleBtn = makeButton('Shuffle seeds', async () => {
+          await waitForSeedSave();
+          await mutate(
+            `/api/events/${encodeURIComponent(event.id)}`,
+            { method: 'PATCH', body: { shuffle: true } },
+          );
+        }, players.length < 2);
 
         const toggleSignups = makeButton(
           event.signupsClosed ? 'Reopen signups' : 'Close signups',
-          () => mutate(`/api/events/${encodeURIComponent(event.id)}`, {
-            method: 'PATCH',
-            body: { signupsClosed: !event.signupsClosed },
-          }),
+          async () => {
+            await waitForSeedSave();
+            await mutate(`/api/events/${encodeURIComponent(event.id)}`, {
+              method: 'PATCH',
+              body: { signupsClosed: !event.signupsClosed },
+            });
+          },
         );
 
         hostControls.append(startBtn, shuffleBtn, toggleSignups);
@@ -709,6 +1146,7 @@ export function mountEventDashboard(root, {
         });
         if (!ok) return;
         await accountRequest(`/api/events/${encodeURIComponent(event.id)}`, { method: 'DELETE' });
+        resetSeedSession();
         selectedId = null;
         currentDetail = null;
         lastDetailSig = '';
@@ -728,12 +1166,26 @@ export function mountEventDashboard(root, {
     if (bracketSection) panel.append(bracketSection);
 
     // Players & decks roster
+    const canEditSeeds = admin && event.status === 'open' && players.length >= 2;
     const roster = el('section', null, 'event-dashboard__roster event-dashboard__section');
-    roster.append(el('h4', `Players · ${players.length}`));
+    const rosterHeader = el('div', null, 'event-dashboard__roster-header');
+    rosterHeader.append(el('h4', `Players · ${players.length}`));
+    if (canEditSeeds) {
+      rosterHeader.append(el('span', 'Drag to reorder seeds', 'event-dashboard__seed-hint'));
+    }
+    roster.append(rosterHeader);
     const rosterList = document.createElement('ul');
     for (let i = 0; i < players.length; i += 1) {
       const player = players[i];
       const item = document.createElement('li');
+      if (canEditSeeds) {
+        item.className = 'event-dashboard__roster-item is-draggable';
+        item.dataset.userId = player.userId;
+        item.dataset.index = String(i);
+        const handle = createGripIcon('event-dashboard__drag-handle');
+        handle.title = 'Drag to reorder';
+        item.append(handle);
+      }
       item.append(el('span', `#${player.seed}`, 'event-dashboard__seed'));
       const nameText = user?.id === player.userId ? `${player.name} (you)` : player.name;
       item.append(el('span', nameText, 'event-dashboard__entrant-name'));
@@ -763,9 +1215,8 @@ export function mountEventDashboard(root, {
       if (admin && event.status === 'open') {
         const adminRowActions = el('span', null, 'event-dashboard__roster-admin');
         const moveSeed = delta => {
-          const nextOrder = players.map(p => p.userId);
-          [nextOrder[i], nextOrder[i + delta]] = [nextOrder[i + delta], nextOrder[i]];
-          return mutate(`/api/events/${encodeURIComponent(event.id)}`, { method: 'PATCH', body: { seeds: nextOrder } });
+          const nextOrder = reorderSeeds(players.map(p => p.userId), i, i + delta);
+          if (nextOrder) commitSeedOrder(event.id, nextOrder);
         };
         const upBtn = makeButton('↑', () => moveSeed(-1), i === 0);
         upBtn.setAttribute('aria-label', `Move ${player.name} up`);
@@ -779,6 +1230,7 @@ export function mountEventDashboard(root, {
             danger: true,
           });
           if (ok) {
+            await waitForSeedSave();
             await mutate(`/api/events/${encodeURIComponent(event.id)}`, {
               method: 'PATCH',
               body: { removeUserId: player.userId },
@@ -793,10 +1245,23 @@ export function mountEventDashboard(root, {
       rosterList.append(item);
     }
     if (!players.length) rosterList.append(el('li', 'No players yet.'));
+    if (canEditSeeds) attachRosterDrag(rosterList, event, players);
     roster.append(rosterList);
     panel.append(roster);
 
+    const scrollParent = root.closest('#atlas-page');
+    const savedScrollTop = scrollParent ? scrollParent.scrollTop : null;
+    const savedBracketScrolls = [...detail.querySelectorAll('.event-bracket-scroll')].map(node => node.scrollLeft);
+
     detail.replaceChildren(panel);
+
+    const nextBracketScrolls = detail.querySelectorAll('.event-bracket-scroll');
+    savedBracketScrolls.forEach((left, idx) => {
+      if (nextBracketScrolls[idx]) nextBracketScrolls[idx].scrollLeft = left;
+    });
+    if (scrollParent && savedScrollTop !== null) {
+      scrollParent.scrollTop = savedScrollTop;
+    }
   }
 
   function createForm(dialog) {
@@ -893,6 +1358,7 @@ export function mountEventDashboard(root, {
         const payload = await accountRequest('/api/events', { method: 'POST', body });
         dialog.close();
         if (payload?.event?.id) {
+          resetSeedSession();
           selectedId = payload.event.id;
           history.pushState({ atlasEvent: selectedId }, '', `/events/${selectedId}`);
           lastDetailSig = '';
@@ -950,6 +1416,7 @@ export function mountEventDashboard(root, {
   }
 
   refreshBtn.addEventListener('click', async () => {
+    await waitForSeedSave();
     await loadEvents();
     await loadDetail(true);
   });
@@ -962,12 +1429,14 @@ export function mountEventDashboard(root, {
   }, { signal: lifecycle.signal });
 
   document.addEventListener('atlas-account-change', () => {
+    resetSeedSession();
     renderCreate();
     loadEvents();
     if (selectedId) loadDetail(true);
   }, { signal: lifecycle.signal });
 
   window.addEventListener('popstate', () => {
+    resetSeedSession();
     selectedId = pathEventId();
     lastDetailSig = '';
     if (selectedId) loadDetail(true);
@@ -981,11 +1450,16 @@ export function mountEventDashboard(root, {
 
   return {
     refresh: async () => {
+      await waitForSeedSave();
       await loadEvents();
       await loadDetail(true);
     },
     destroy() {
       stopped = true;
+      cancelActiveDrag();
+      pendingSeedOrder = null;
+      deferredServerDetail = null;
+      needsReloadAfterDrag = false;
       lifecycle.abort();
       clearTimeout(pollTimer);
       layout.remove();

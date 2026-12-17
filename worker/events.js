@@ -105,9 +105,12 @@ async function getMatchRows(env, eventId) {
 async function recompactSeeds(env, eventId, orderedUserIds = null) {
   const ids = orderedUserIds ?? (await getPlayerRows(env, eventId)).map(row => row.user_id);
   if (!ids.length) return;
-  await env.DB.batch(ids.map((userId, index) => env.DB.prepare(
-    'UPDATE event_players SET seed = ? WHERE event_id = ? AND user_id = ?',
-  ).bind(index + 1, eventId, userId)));
+  await env.DB.batch([
+    ...ids.map((userId, index) => env.DB.prepare(
+      "UPDATE event_players SET seed = ? WHERE event_id = ? AND user_id = ? AND EXISTS (SELECT 1 FROM events WHERE id = ? AND status = 'open')",
+    ).bind(index + 1, eventId, userId, eventId)),
+    env.DB.prepare("UPDATE events SET updated_at = unixepoch() WHERE id = ? AND status = 'open'").bind(eventId),
+  ]);
 }
 
 function matchMapFromRows(rows) {
