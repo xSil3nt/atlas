@@ -11,7 +11,10 @@
     "build:worker": "npm run build && node scripts/bundle-catalog.mjs",
     "dev:worker": "npm run build:worker && wrangler dev --ip 127.0.0.1 --port 8787 --var APP_ORIGIN:http://127.0.0.1:8787",
     "db:local": "wrangler d1 migrations apply DB --local",
+    "db:remote": "wrangler d1 migrations apply DB --remote",
     "deploy:check": "npm run build:worker && wrangler deploy --dry-run",
+    "deploy": "npm run build:worker && wrangler deploy",
+    "deploy:sandbox": "npm run build:worker && wrangler deploy --config .wrangler/atlas-sandbox.json",
     "sandbox:config": "node scripts/sandbox-config.mjs"
   },
   "devDependencies": {
@@ -19,7 +22,6 @@
     "wrangler": "4.173.1"
   },
   "dependencies": {
-    "@vercel/blob": "2.4.0",
     "three": "^0.186.1"
   }
 }

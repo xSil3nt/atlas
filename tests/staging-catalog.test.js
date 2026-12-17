@@ -50,21 +50,26 @@ test('staging mode cannot run at the production origin', async () => {
   assert.equal(result.status, 503);
 });
 
-test('ATLAS_LIVE_CARD_EDITOR unlocks card editor and syncs live staging catalog', async () => {
+test('rehearsal mode guards production cards repo and production mode syncs live catalog', async () => {
   const { DB } = createMemoryD1(['0001_catalog.sql', '0002_accounts.sql']);
   const raw = JSON.parse(readFileSync(new URL('./fixtures/cards-metadata.json', import.meta.url), 'utf8'));
   const liveSha = 'f'.repeat(40);
-  const env = {
+  const rehearsalEnv = {
     APP_ORIGIN: origin,
     ATLAS_REHEARSAL: '1',
     ATLAS_LIVE_CARD_EDITOR: '1',
     DB,
   };
-  const editorResponse = await worker.fetch(new Request(origin + '/api/admin/cards'), env);
+  const blockedResponse = await worker.fetch(new Request(origin + '/api/admin/cards'), rehearsalEnv);
+  assert.equal(blockedResponse.status, 503);
+
+  const prodOrigin = 'https://atlas.shazin.dev';
+  const prodEnv = { APP_ORIGIN: prodOrigin, DB };
+  const editorResponse = await worker.fetch(new Request(prodOrigin + '/api/admin/cards'), prodEnv);
   assert.equal(editorResponse.status, 401);
 
   const expectedPaths = [...new Set([...raw.cards.map(card => card.path), 'mainback.png', 'resback.png'])];
-  const synced = await syncCatalog(env, {
+  const synced = await syncCatalog(prodEnv, {
     request: async url => {
       if (String(url).includes('/git/ref/heads/')) return Response.json({ object: { sha: liveSha } });
       if (String(url).endsWith('/metadata.json')) return Response.json(raw);
@@ -76,6 +81,6 @@ test('ATLAS_LIVE_CARD_EDITOR unlocks card editor and syncs live staging catalog'
   });
   assert.equal(synced.sha, liveSha);
   assert.equal(synced.art_verified, 1);
-  const pinned = await catalogAt(env, liveSha);
+  const pinned = await catalogAt(prodEnv, liveSha);
   assert.ok(pinned.resources[0].url.includes(`/${liveSha}/`));
 });

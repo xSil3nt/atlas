@@ -1,5 +1,3 @@
-import { forward } from '../api/preview.js';
-import { preview, sandbox } from '../shared/preview-origins.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ORIGIN, callRoute, seedAccount } from './api-helper.js';
@@ -71,93 +69,6 @@ test('the database guards the last active admin and OAuth return paths stay loca
     assert.equal(safeReturn(path, ORIGIN), '/');
   }
   assert.equal(safeReturn('/packs?mode=pack#packs', ORIGIN), '/packs?mode=pack#packs');
-});
-
-test('Vercel preview keeps Discord nonce and session on the branch host', async () => {
-  const { env } = fixture();
-  Object.assign(env, { APP_ORIGIN: sandbox, ATLAS_REHEARSAL: '1' });
-  const config = { VERCEL_ENV: 'preview', VERCEL_GIT_COMMIT_REF: 'atlas-v2', VERCEL_URL: 'build.vercel.app' };
-  const host = new URL(preview).host;
-  const provider = async url => url.endsWith('/token')
-    ? Response.json({ access_token: 'fixture' })
-    : Response.json({ id: '111111111111111111', username: 'Atlas player' });
-  async function call(path, query, headers = {}, method = 'GET') {
-    const result = { headers: {}, setHeader(k, v) { this.headers[k] = v; },
-      status(code) { this.code = code; return this; }, end() {}, json() {} };
-    await forward({ method, query, headers: { host, ...headers } }, result, path, config, (url, options) => {
-      assert.equal(url.origin, sandbox);
-      assert.doesNotMatch(options.headers.get('cookie') || '', /vercel/);
-      return authRoute(new Request(url, options), env, url, provider);
-    });
-    return result;
-  }
-  const first = await call('auth/discord', { return: '/decks' }, { host: config.VERCEL_URL });
-  assert.equal(new URL(first.headers.Location).origin, preview);
-  const start = await call('auth/discord', { return: '/decks' });
-  const nonce = start.headers['Set-Cookie'][0].split(';')[0];
-  const params = new URL(start.headers.location).searchParams;
-  const callback = new URL(params.get('redirect_uri'));
-  assert.equal(callback.origin, sandbox);
-  callback.search = new URLSearchParams({ state: params.get('state'), code: 'fixture' });
-  const relay = await authRoute(new Request(callback), env, callback);
-  const target = new URL(relay.headers.get('location'));
-  assert.equal(target.origin, preview);
-  assert.equal(relay.headers.has('set-cookie'), false);
-  const query = Object.fromEntries(target.searchParams);
-  const denied = await call('auth/discord/callback', query);
-  assert.equal(denied.headers.location, '/?signin=expired');
-  const complete = await call('auth/discord/callback', query, { cookie: nonce + '; _vercel=private' });
-  assert.equal(complete.headers.location, '/decks');
-  assert.equal(complete.headers['Set-Cookie'].length, 2);
-  assert.match(complete.headers['Set-Cookie'][1], /^__Host-atlas-session=.*HttpOnly; SameSite=Lax; Secure/);
-  assert.equal((await call('logout', {}, { origin: 'https://other.example' }, 'POST')).code, 403);
-  assert.equal((await call('me', {}, { host: 'other.vercel.app' })).code, 404);
-});
-
-test('Vercel preview proxy relays card editor headers and binary image streams', async () => {
-  const config = { VERCEL_ENV: 'preview', VERCEL_GIT_COMMIT_REF: 'atlas-v2', VERCEL_URL: 'build.vercel.app' };
-  const host = new URL(preview).host;
-  const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13]);
-  let forwarded = null;
-  const req = {
-    method: 'POST',
-    query: {},
-    headers: {
-      host,
-      origin: preview,
-      cookie: `__Host-atlas-session=${'a'.repeat(64)}`,
-      'content-type': 'image/png',
-      'x-atlas-csrf': 'csrf-token',
-      'x-atlas-operation': 'op-123',
-      'x-atlas-base-sha': 'b'.repeat(40),
-      'x-atlas-path': 'Blood/Fixture.png',
-      'x-atlas-sha256': 'c'.repeat(64),
-    },
-    async *[Symbol.asyncIterator]() {
-      yield pngBytes.subarray(0, 6);
-      yield pngBytes.subarray(6);
-    },
-  };
-  const result = {
-    headers: {},
-    setHeader(k, v) { this.headers[k] = v; },
-    status(code) { this.code = code; return this; },
-    end(buf) { this.body = buf; },
-    json(obj) { this.jsonBody = obj; return this; },
-  };
-  await forward(req, result, 'admin/cards/image', config, async (url, init) => {
-    forwarded = { url: String(url), init };
-    return Response.json({ ok: true });
-  });
-  assert.equal(result.code, 200);
-  assert.equal(forwarded.url, `${sandbox}/api/admin/cards/image`);
-  assert.equal(forwarded.init.headers.get('X-Atlas-Operation'), 'op-123');
-  assert.equal(forwarded.init.headers.get('X-Atlas-Base-SHA'), 'b'.repeat(40));
-  assert.equal(forwarded.init.headers.get('X-Atlas-Path'), 'Blood/Fixture.png');
-  assert.equal(forwarded.init.headers.get('X-Atlas-SHA256'), 'c'.repeat(64));
-  assert.equal(forwarded.init.headers.get('Content-Type'), 'image/png');
-  assert.ok(Buffer.isBuffer(forwarded.init.body));
-  assert.equal(forwarded.init.body.equals(pngBytes), true);
 });
 
 test('admin can change account roles without status and cannot demote the last admin', async () => {

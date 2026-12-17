@@ -1,4 +1,3 @@
-import { preview, sandbox } from '../shared/preview-origins.js';
 import { HttpError, json, readBytes } from './http.js';
 
 const decoder = new TextDecoder();
@@ -129,8 +128,7 @@ async function begin(request, env, url) {
   const params = new URLSearchParams({
     client_id: env.DISCORD_CLIENT_ID, response_type: 'code', scope: 'identify',
     redirect_uri: env.APP_ORIGIN + callback,
-    state: env.ATLAS_REHEARSAL === '1' && env.APP_ORIGIN === sandbox && request.headers.get('X-Atlas-Preview') === preview
-      ? 'preview.' + state : state,
+    state,
   });
   return redirect(discord + '/oauth2/authorize?' + params, [cookie(env, 'oauth', nonce, 600)]);
 }
@@ -139,14 +137,6 @@ async function complete(request, env, url, providerFetch) {
   const nonce = readCookie(request, env, 'oauth');
   const state = url.searchParams.get('state');
   const code = url.searchParams.get('code');
-  // Discord only knows the sandbox callback. Return preview responses to the
-  // fixed branch host, where the original HttpOnly nonce is available.
-  if (env.ATLAS_REHEARSAL === '1' && env.APP_ORIGIN === sandbox && /^preview\.[a-f0-9]{64}$/.test(state)) {
-    const target = new URL(callback, preview);
-    target.searchParams.set('state', state.slice('preview.'.length));
-    if (code && code.length <= 512) target.searchParams.set('code', code);
-    return redirect(target.href);
-  }
   if (!nonce || !state || !/^[a-f0-9]{64}$/.test(state)) return redirect('/?signin=expired');
   const info = await env.DB.prepare(`DELETE FROM oauth_states
     WHERE state_hash = ? AND nonce_hash = ? AND expires_at > unixepoch() RETURNING return_path`)
