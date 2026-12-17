@@ -12,6 +12,7 @@ import { deckSizes, deckCopyLimit } from './shared/deck-rules.js';
 import { MAIN_GROUPS, MAX_ATLAS_UPLOAD_BYTES, RESOURCES } from "./shared/catalog.js";
 import { copyText, modeLabel } from './shared/dom.js';
 import { mountDeckLibrary } from './shared/deck-library.js';
+import { openHandTester } from './shared/hand-tester.js';
 import { accountReady, accountRequest, atlasAccount, setSignoutHandler } from './shared/account-menu.js';
 import { confirmDialog } from './shared/ui-dialogs.js';
 const ATLAS_COLS = 10;
@@ -1035,6 +1036,8 @@ function renderSidebar({persist = true} = {}) {
     emptyDeck && !(mode === 'pack' && Object.keys(inventory).length);
   const shareBtn = document.getElementById('share-btn');
   if (shareBtn) shareBtn.disabled = emptyDeck;
+  const testHandBtn = document.getElementById('test-hand-btn');
+  if (testHandBtn) testHandBtn.disabled = emptyDeck;
   renderStarters();
   if (persist) saveState();
   if (isResourceTab()) {
@@ -1389,6 +1392,8 @@ blockNativeImageMenu(previewModal);
 blockNativeImageMenu(previewModal.querySelector(".preview-modal-panel"));
 
 function showMobilePreview(card) {
+  const host = [...document.querySelectorAll("dialog[open]")].at(-1) || document.body;
+  if (previewModal.parentElement !== host) host.appendChild(previewModal);
   const label = card.name ?? "Card preview";
   previewModalArt.style.backgroundImage = `url("${card.url}")`;
   previewModalArt.setAttribute("aria-label", label);
@@ -1402,6 +1407,7 @@ function hideMobilePreview() {
   previewModal.classList.remove("open");
   previewModal.setAttribute("aria-hidden", "true");
   document.body.style.overflow = "";
+  if (previewModal.parentElement !== document.body) document.body.appendChild(previewModal);
 }
 
 previewModal.querySelector(".preview-modal-backdrop").addEventListener("click", hideMobilePreview);
@@ -1513,6 +1519,8 @@ function renderCardDetails(card) {
 }
 
 function showPreview(card) {
+  const host = [...document.querySelectorAll("dialog[open]")].at(-1) || document.body;
+  if (previewEl.parentElement !== host) host.appendChild(previewEl);
   const opening = !previewEl.classList.contains("visible");
   previewImg.src = card.url;
   previewImg.style.height = previewSizeVh + "vh";
@@ -1535,6 +1543,7 @@ function onPreviewPanelOpen(e) {
 
 function hidePreview() {
   previewEl.classList.remove("visible", "preview-expanded");
+  if (previewEl.parentElement !== document.body) document.body.appendChild(previewEl);
 }
 
 function positionPreview() {
@@ -2165,6 +2174,18 @@ document.addEventListener("DOMContentLoaded", () => {
   document.querySelectorAll('.starter-deck-option').forEach(button => button.addEventListener('click', () => loadStarterDeck(button.dataset.deck)));
 
   document.getElementById("share-btn").addEventListener("click", copyDeckLink);
+  document.getElementById("test-hand-btn")?.addEventListener("click", () => {
+    const { main, resource } = snapshot();
+    if (!Object.keys(main).length && !Object.keys(resource).length) return;
+    const active = deckLibrary?.getActiveShareInfo?.();
+    openHandTester({
+      title: active?.deck?.name || (tournamentContext?.title ? `${tournamentContext.title} draft` : ""),
+      main,
+      resource,
+      cardMeta: path => cardsByPath.get(path) || null,
+      attachPreview: attachPreviewListeners,
+    });
+  });
   document.getElementById("copy-opened-pool").addEventListener("click", copyOpenedPool);
   document.getElementById("export-btn").addEventListener("click", exportAtlas);
   document.getElementById("export-resource-btn").addEventListener("click", exportResourceAtlas);
