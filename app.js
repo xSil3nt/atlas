@@ -4,6 +4,7 @@ const mdiGraveStone = "M10,2H14C17.31,2 19,4.69 19,8V18.66C16.88,17.63 15.07,17 
 const mdiLightningBolt = "M11 15H6L13 1V9H18L11 23V15Z";
 import { resolveModeUrl } from './shared/modes.js';
 import { mountModeMenu } from './shared/mode-menu.js';
+import { STARTER_DECKS } from './shared/starter-decks.js';
 import { MODES, MAX_LIMITED_PACKS, STORAGE_KEY, identity, readState, limitDeck, grant, availableCopies } from './shared/inventory.js';
 import { deckSizes, deckCopyLimit } from './shared/deck-rules.js';
 import { MAIN_GROUPS, MAX_ATLAS_UPLOAD_BYTES, RESOURCES } from "./shared/catalog.js";
@@ -23,73 +24,6 @@ const CARD_SORT_DIRECTIONS = {
   resource: ["Blood first", "Blood last"],
   type: ["A to Z", "Z to A"],
   cost: ["high to low", "low to high"],
-};
-
-const STARTER_DECKS = {
-  Heart: [
-    { name: "Ursa Major",        count: 2 },
-    { name: "Wapiti",            count: 2 },
-    { name: "Altar Familiar",    count: 3 },
-    { name: "Graft",             count: 3 },
-    { name: "Box of Limbs",      count: 3 },
-    { name: "Ambush",            count: 3 },
-    { name: "Gloomtongue",       count: 3 },
-    { name: "Gravebind",         count: 3 },
-    { name: "Gravesworn Brawler",count: 3 },
-    { name: "Jumpstart",         count: 3 },
-    { name: "Lycanhead",         count: 3 },
-    { name: "Rabid Hunt",        count: 3 },
-    { name: "Sky Tyrant",        count: 3 },
-    { name: "Venerable Alpha",   count: 3 },
-  ],
-  Brain: [
-    { name: "Cruel Ruin",             count: 2 },
-    { name: "Defense Systems",        count: 2 },
-    { name: "Altar Familiar",         count: 3 },
-    { name: "Graft",                  count: 3 },
-    { name: "Box of Limbs",           count: 3 },
-    { name: "Brain Blast",            count: 3 },
-    { name: "Cadaver Study",          count: 3 },
-    { name: "Resupply",               count: 3 },
-    { name: "Draw Upon the Well",     count: 3 },
-    { name: "Defense Engineer",       count: 3 },
-    { name: "The Amygdala",           count: 3 },
-    { name: "Neuron Dealer",          count: 3 },
-    { name: "Sigma Falls",            count: 3 },
-    { name: "Warden of Lost Memories",count: 3 },
-  ],
-  Soul: [
-    { name: "Scant Messenger",       count: 2 },
-    { name: "Transient Malevolence", count: 2 },
-    { name: "Altar Familiar",        count: 3 },
-    { name: "Graft",                 count: 3 },
-    { name: "Box of Limbs",          count: 3 },
-    { name: "Bearer of the Banner",  count: 3 },
-    { name: "Divine Blessing",       count: 3 },
-    { name: "Entwined Shadows",      count: 3 },
-    { name: "Little Newt",           count: 3 },
-    { name: "Spirit Siphon",         count: 3 },
-    { name: "Summoning Circle",      count: 3 },
-    { name: "Symbol of Violence",    count: 3 },
-    { name: "Tower Witch",           count: 3 },
-    { name: "False Idol",            count: 3 },
-  ],
-  Eye: [
-    { name: "Graveswap",           count: 2 },
-    { name: "The Myriad",          count: 2 },
-    { name: "Altar Familiar",      count: 3 },
-    { name: "Graft",               count: 3 },
-    { name: "Box of Limbs",        count: 3 },
-    { name: "Dimensional Weave",  count: 3 },
-    { name: "Eyeguy",              count: 3 },
-    { name: "Focus Lens",          count: 3 },
-    { name: "Follower of the Spiral",count: 3 },
-    { name: "Grasp Possibility",   count: 3 },
-    { name: "Peer Through the Veil",count: 3 },
-    { name: "Vigil Horizon",       count: 3 },
-    { name: "Death's Invitation",  count: 3 },
-    { name: "The Singularity",     count: 3 },
-  ],
 };
 
 let allCards = null;
@@ -313,11 +247,14 @@ function renderStarters() {
   if (!section || !allCards) return;
   section.hidden = mode !== 'normal' || isResourceTab() || Object.keys(myDeck).length > 0;
   if (section.hidden) return;
-  const covers = { Heart: 'Lycanhead', Brain: 'Neuron Dealer', Soul: 'Altar Familiar', Eye: 'The Myriad' };
+  const allMain = MAIN_GROUPS.flatMap(group => allCards.decks[group] || []);
   for (const button of section.querySelectorAll('[data-deck]')) {
     const group = button.dataset.deck;
+    const starter = STARTER_DECKS[group];
     const cards = allCards.decks[group] || [];
-    const cover = cards.find(card => card.name === covers[group]) || cards.find(card => card.artist);
+    const cover = (starter?.cover && allMain.find(card => identity(card) === starter.cover))
+      || cards.find(card => card.artist)
+      || cards[0];
     if (cover?.url && !button.querySelector('.starter-art')) {
       const art = new Image();
       art.alt = '';
@@ -668,21 +605,18 @@ function wireCardSort(root) {
 
 function loadStarterDeck(deckName) {
   if (mode !== 'normal') return;
-  if(packsActive)switchTab('All');
-  const deck = STARTER_DECKS[deckName];
-  if (!deck || !allCards) return;
+  if (packsActive) switchTab('All');
+  const starter = STARTER_DECKS[deckName];
+  if (!starter || !allCards) return;
 
-  const starterCards = MAIN_GROUPS.flatMap(folder => allCards.decks[folder] ?? []);
-  myDeck = {};
-  const allMainCards = starterCards;
-  for (const { name, count } of deck) {
-    const card = allMainCards.find(c => c.name === name);
-    if (card) myDeck[card.url] = { ...card, count };
-  }
+  restoreDeck({ main: starter.main, resource: starter.resource });
 
   clearAtlasLink();
   if (activeTab !== "All") switchTab("All");
   else { renderGrid(); renderSidebar(); }
+  const mainCount = Object.values(myDeck).reduce((sum, entry) => sum + entry.count, 0);
+  const resCount = Object.values(resourceCounts).reduce((sum, count) => sum + count, 0);
+  showToast(`Loaded ${starter.title} (${mainCount} main, ${resCount} resource)`, "success");
   if (document.getElementById('starter-decks')) {
     const heading = document.getElementById('sidebar-title');
     heading.setAttribute('tabindex', '-1');
