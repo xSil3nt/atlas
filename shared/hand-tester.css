@@ -1,0 +1,344 @@
+.atlas-dialog.hand-tester-dialog {
+  width: min(62rem, calc(100% - 2rem));
+  padding: 1.25rem;
+}
+
+.hand-tester__heading-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .45rem .65rem;
+  min-width: 0;
+}
+
+.hand-tester__deck-title {
+  color: var(--muted);
+  font-size: .84rem;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 18rem;
+}
+
+.hand-tester__body {
+  display: grid;
+  gap: 1rem;
+}
+
+.hand-tester__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .55rem .8rem;
+  padding: .65rem .8rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: rgba(0, 0, 0, 0.28);
+}
+
+.hand-tester__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .45rem;
+}
+
+.hand-tester__sizes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .65rem;
+}
+
+.hand-tester__sizes label {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  margin: 0;
+  font-size: .78rem;
+  color: var(--muted);
+}
+
+.hand-tester__sizes input {
+  width: 3.5rem;
+  min-height: 30px;
+  padding: .2rem .35rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.hand-tester__section {
+  display: grid;
+  gap: .55rem;
+}
+
+.hand-tester__section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .35rem .75rem;
+}
+
+.hand-tester__section-head h3 {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  margin: 0;
+  font-family: "Outfit", system-ui, sans-serif;
+  font-size: .95rem;
+  font-weight: 600;
+}
+
+.hand-tester__meta {
+  font-size: .76rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.hand-tester__hint {
+  font-size: .74rem;
+  color: var(--muted2);
+}
+
+.hand-tester__cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: .65rem;
+}
+
+.hand-tester__cards--resource {
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+}
+
+.hand-tester__card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: .3rem;
+  padding: .3rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color var(--transition), background var(--transition), box-shadow var(--transition);
+}
+
+.hand-tester__card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.hand-tester__card.is-selected {
+  border-color: var(--warning);
+  background: rgba(251, 191, 36, 0.12);
+  box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.45);
+}
+
+.hand-tester__card--static {
+  cursor: default;
+}
+
+.hand-tester__card--static:hover {
+  transform: none;
+}
+
+.hand-tester__card img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 375 / 523;
+  object-fit: cover;
+  border-radius: var(--card-art-radius);
+  background: var(--bg);
+}
+
+.hand-tester__card-fallback {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 375 / 523;
+  padding: .45rem;
+  border-radius: var(--card-art-radius);
+  background: var(--surface2);
+  color: var(--muted);
+  font-size: .74rem;
+  text-align: center;
+}
+
+.hand-tester__card-name {
+  font-size: .72rem;
+  line-height: 1.25;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hand-tester__turn-badge {
+  position: absolute;
+  top: .45rem;
+  right: .45rem;
+  padding: .1rem .35rem;
+  border-radius: var(--radius-sm);
+  background: rgba(10, 12, 18, 0.88);
+  border: 1px solid var(--accent-border);
+  color: var(--accent-hover);
+  font-size: .64rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.hand-tester__mulligan-tag {
+  position: absolute;
+  top: .45rem;
+  left: .45rem;
+  padding: .1rem .35rem;
+  border-radius: var(--radius-sm);
+  background: rgba(30, 22, 8, 0.92);
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  color: var(--warning);
+  font-size: .62rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .03em;
+  pointer-events: none;
+}
+
+.hand-tester__donors {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .35rem;
+}
+
+.hand-tester__donor-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  padding: .16rem .45rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: rgba(0, 0, 0, 0.3);
+  font-size: .74rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.hand-tester__donor-chip .rtoken {
+  height: 1.15em;
+}
+
+.hand-tester__empty {
+  margin: 0;
+  padding: .65rem .8rem;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+  font-size: .82rem;
+  color: var(--muted);
+}
+
+.hand-tester__odds {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: rgba(0, 0, 0, 0.24);
+}
+
+.hand-tester__odds summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  padding: .6rem .85rem;
+  font-size: .84rem;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+  list-style: none;
+}
+
+.hand-tester__odds summary::-webkit-details-marker {
+  display: none;
+}
+
+.hand-tester__odds summary::after {
+  content: "▾";
+  color: var(--muted);
+  transition: transform var(--transition);
+}
+
+.hand-tester__odds[open] summary::after {
+  transform: rotate(180deg);
+}
+
+.hand-tester__odds-body {
+  display: grid;
+  gap: .65rem;
+  padding: .2rem .85rem .85rem;
+  border-top: 1px solid var(--border);
+}
+
+.hand-tester__odds-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  padding-top: .55rem;
+}
+
+.hand-tester__odds-table-wrap {
+  max-height: 17rem;
+  overflow-y: auto;
+}
+
+.hand-tester__odds-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: .8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.hand-tester__odds-table th,
+.hand-tester__odds-table td {
+  padding: .42rem .5rem;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+
+.hand-tester__odds-table th:not(:first-child),
+.hand-tester__odds-table td:not(:first-child) {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.hand-tester__odds-table tr.is-exhausted td {
+  opacity: .55;
+}
+
+.hand-tester__odds-inhand {
+  margin-left: .35rem;
+  font-size: .7rem;
+  color: var(--accent-hover);
+}
+
+@media (max-width: 640px) {
+  .atlas-dialog.hand-tester-dialog {
+    width: calc(100% - 1rem);
+    padding: .9rem;
+  }
+
+  .hand-tester__cards {
+    grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+    gap: .45rem;
+  }
+
+  .hand-tester__cards--resource {
+    grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+  }
+}

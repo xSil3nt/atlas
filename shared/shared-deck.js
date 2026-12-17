@@ -3,6 +3,7 @@ import { identity } from './inventory.js';
 import { MODE_DETAILS, modeLabel } from './modes.js';
 import { bindCardPreview, renderDeckBreakdown, renderDeckSections } from './deck-view.js';
 import { copyText, el, flashCopied } from './dom.js';
+import { openHandTester } from './hand-tester.js';
 
 function entries(section) {
   return Array.isArray(section) ? section : Object.entries(section ?? {});
@@ -191,6 +192,20 @@ export async function mountSharedDeck(root, {
       },
     });
     actionRow.append(copyLinkBtn);
+    if (mainTotal || resTotal) {
+      actionRow.append(el('button', {
+        type: 'button',
+        className: 'atlas-ghost',
+        text: 'Test hand',
+        onClick: () => openHandTester({
+          title: shared.name || 'Shared deck',
+          main: mainMap,
+          resource: resMap,
+          cardMeta,
+          attachPreview,
+        }),
+      }));
+    }
     info.append(actionRow, status);
     hero.append(info);
 

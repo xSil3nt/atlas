@@ -13,6 +13,7 @@ import {
   totalCards,
 } from './dom.js';
 import { clearAccountDeckCache, createLocalDeck, importKey, readAccountDeckState, readLocalDecks, safeLocalStorage, stableDeckContents, writeAccountDeckState, writeLocalDecks } from './local-decks.js';
+import { openHandTester } from './hand-tester.js';
 import { confirmDialog } from './ui-dialogs.js';
 
 const copy = value => JSON.parse(JSON.stringify(value));
@@ -102,11 +103,12 @@ export function mountDeckLibrary({
   const openButton = h('button', { type: 'button', className: 'atlas-primary', text: 'Open in builder' });
   const copyLinkButton = h('button', { type: 'button', className: 'atlas-ghost', text: 'Copy link' });
   const coverMenuBtn = h('button', { type: 'button', role: 'menuitem', text: 'Change cover' });
+  const testHandMenuBtn = h('button', { type: 'button', role: 'menuitem', text: 'Test hand' });
   const duplicateMenuBtn = h('button', { type: 'button', role: 'menuitem', text: 'Duplicate' });
   const versionsMenuBtn = h('button', { type: 'button', role: 'menuitem', text: 'Version history' });
   const deleteMenuBtn = h('button', { type: 'button', role: 'menuitem', className: 'deck-library__more-danger', text: 'Delete' });
   const moreMenuList = h('div', { className: 'deck-library__more-menu', role: 'menu' }, [
-    coverMenuBtn, duplicateMenuBtn, versionsMenuBtn, h('hr'), deleteMenuBtn,
+    coverMenuBtn, testHandMenuBtn, duplicateMenuBtn, versionsMenuBtn, h('hr'), deleteMenuBtn,
   ]);
   const moreSummary = h('summary', { className: 'atlas-ghost', text: '⋯', 'aria-label': 'More actions' });
   const moreMenu = h('details', { className: 'deck-library__more' }, [moreSummary, moreMenuList]);
@@ -468,6 +470,7 @@ export function mountDeckLibrary({
 
     moreMenu.hidden = isConflict;
     coverMenuBtn.hidden = !mainCount && !resourceCount;
+    testHandMenuBtn.hidden = !mainCount && !resourceCount;
     versionsMenuBtn.hidden = !isCloud;
 
     renderDeckSections(cardsPreview, {
@@ -1251,6 +1254,18 @@ export function mountDeckLibrary({
   });
 
   coverMenuBtn.addEventListener('click', () => { moreMenu.open = false; openCoverDialog(); });
+  testHandMenuBtn.addEventListener('click', () => {
+    moreMenu.open = false;
+    const value = currentSelectedValue();
+    if (!value) return;
+    openHandTester({
+      title: value.name || 'Untitled deck',
+      main: value.contents?.main || {},
+      resource: value.contents?.resource || {},
+      cardMeta,
+      attachPreview,
+    });
+  });
   duplicateMenuBtn.addEventListener('click', () => { moreMenu.open = false; duplicateSelected(); });
   versionsMenuBtn.addEventListener('click', () => { moreMenu.open = false; openVersionsDialog(); });
   deleteMenuBtn.addEventListener('click', () => { moreMenu.open = false; deleteSelected(); });
