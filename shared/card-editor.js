@@ -4,6 +4,7 @@ import { el, makeOperationKey, tokenIcon } from './dom.js';
 import { atlasAccount, accountRequest } from './account-menu.js';
 import { isCatalogSha, pinnedCardUrl, repoUrl } from './cards-source.js';
 import { findDuplicateCardNames, inspectPng, validateCardCatalog, validateCardChanges, validateCardPath } from './card-editor-validation.js';
+import { starterDecksUsingPath } from './starter-decks.js';
 import { confirmDialog } from './ui-dialogs.js';
 
 const CARD_FIELDS = ['name', 'id', 'deck', 'group', 'type', 'rarity', 'resources', 'cost', 'subtypes', 'keywords', 'abilityText', 'might', 'vigor', 'artist', 'path'];
@@ -702,11 +703,15 @@ export function mountCardEditor({
       removeButton.addEventListener('click', async () => {
         const references = deckReferences[existing.path] ?? [];
         const deckNames = references.map(d => d.name || 'Untitled deck');
+        const starters = starterDecksUsingPath(existing.path);
+        const warnings = [];
+        if (starters.length) warnings.push(`Used in starter decks: ${starters.join(', ')}.`);
+        if (!deckReferencesComplete) warnings.push('Reference check was capped; affected deck list may be incomplete.');
         const ok = await confirmDialog({
           title: `Remove ${existing.name || 'this card'}`,
           message: `Remove ${existing.path} from the catalog?`,
           details: deckNames.length ? [`Used in ${deckNames.length} saved ${deckNames.length === 1 ? 'deck' : 'decks'}:`, ...deckNames] : null,
-          warning: deckReferencesComplete ? '' : 'Reference check was capped; affected deck list may be incomplete.',
+          warning: warnings.join(' '),
           confirmLabel: 'Remove card',
           danger: true,
         });
@@ -892,11 +897,16 @@ export function mountCardEditor({
       pickedImage ? `Upload PNG: ${card.path}` : '',
     ].filter(Boolean);
 
+    const starters = move ? starterDecksUsingPath(existing.path) : [];
+    const warnings = [];
+    if (duplicateName) warnings.push('Another card already has this name.');
+    if (starters.length) warnings.push(`Moving this path breaks starter deck references: ${starters.join(', ')}.`);
+
     const ok = await confirmDialog({
       title: `${draftKind === 'add' ? 'Add' : 'Update'} ${card.name || 'card'}`,
       message: '',
       details,
-      warning: duplicateName ? 'Another card already has this name.' : '',
+      warning: warnings.join(' '),
       confirmLabel: 'Save',
     });
     if (!ok) return;
