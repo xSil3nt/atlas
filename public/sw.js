@@ -17,6 +17,7 @@ const BYPASS_PREFIXES = [
   '/api/admin',
   '/api/shared-decks',
   '/api/atlas-upload',
+  '/og',
 ];
 
 const STATIC_PREFIXES = [

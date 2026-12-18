@@ -2,12 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ORIGIN, callRoute, seedAccount } from './api-helper.js';
 import { createMemoryD1 } from './d1-helper.js';
-import { decksRoute } from '../worker/decks.js';
+import { decksRoute, serveDeckPreviewImage } from '../worker/decks.js';
 
 const userId = 'a'.repeat(64);
 
 async function fixture() {
-  const { sql, DB } = createMemoryD1(['0001_catalog.sql', '0002_accounts.sql', '0003_decks.sql'], { foreignKeys: true });
+  const { sql, DB } = createMemoryD1(['0001_catalog.sql', '0002_accounts.sql', '0003_decks.sql', '0007_deck_previews.sql'], { foreignKeys: true });
   const auth = await seedAccount(sql, { id: userId, discordId: '111111111111111111', name: 'Player', tokenChar: 'b' });
   const env = { DB, APP_ORIGIN: ORIGIN };
   const call = (path, { signed = true, ...options } = {}) => callRoute(decksRoute, env, path, {
@@ -106,4 +106,142 @@ test('account erasure removes owner decks and their checkpoint data', async () =
   assert.equal(sql.prepare('SELECT count(*) AS n FROM deck_versions').get().n, 0);
   assert.equal(sql.prepare('SELECT count(*) AS n FROM deck_imports').get().n, 0);
   assert.equal(sql.prepare('SELECT count(*) AS n FROM deck_operations').get().n, 0);
+});
+
+const jpegBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
+const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01]);
+
+test('deck preview uploads validate image type, signatures, size, and revision, and serve with edge cache headers', async () => {
+  const { call, env, sql } = await fixture();
+  const created = await (await call('/api/decks', { method: 'POST', body: { ...firstDeck, operationKey: 'create:preview' } })).json();
+  const deck = created.deck;
+
+  assert.equal((await call(`/api/decks/${deck.id}/preview`, {
+    method: 'PUT', signed: false, headers: { 'Content-Type': 'image/jpeg' }, body: jpegBytes,
+  })).status, 401);
+
+  assert.equal((await call(`/api/decks/${deck.id}/preview`, {
+    method: 'PUT', headers: { 'Content-Type': 'image/webp' }, body: jpegBytes,
+  })).status, 415);
+
+  assert.equal((await call(`/api/decks/${deck.id}/preview`, {
+    method: 'PUT', headers: { 'Content-Type': 'image/jpeg' }, body: new Uint8Array([1, 2, 3, 4]),
+  })).status, 415);
+
+  assert.equal((await call(`/api/decks/${deck.id}/preview`, {
+    method: 'PUT', headers: { 'Content-Type': 'image/jpeg' }, body: new Uint8Array(350_001),
+  })).status, 413);
+
+  assert.equal((await call(`/api/decks/${deck.id}/preview`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'image/jpeg', 'X-Atlas-Deck-Revision': '99' },
+    body: jpegBytes,
+  })).status, 400);
+
+  const uploaded = await call(`/api/decks/${deck.id}/preview`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'image/jpeg',
+      'X-Atlas-Deck-Revision': '1',
+      'X-Atlas-Theme-Color': '#DC2626',
+    },
+    body: jpegBytes,
+  });
+  assert.equal(uploaded.status, 200);
+  assert.deepEqual(await uploaded.json(), { previewRevision: 1, themeColor: '#dc2626' });
+
+  const patched = await call(`/api/decks/${deck.id}`, {
+    method: 'PATCH',
+    body: { expectedRevision: 1, operationKey: 'bump:rev2', name: 'Crimson List v2' },
+  });
+  assert.equal(patched.status, 200);
+
+  const stale = await call(`/api/decks/${deck.id}/preview`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'image/png', 'X-Atlas-Deck-Revision': '1' },
+    body: pngBytes,
+  });
+  assert.equal(stale.status, 409);
+  assert.deepEqual(await stale.json(), { stale: true, currentRevision: 2 });
+
+  const uploadedV2 = await call(`/api/decks/${deck.id}/preview`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'image/png', 'X-Atlas-Deck-Revision': '2' },
+    body: pngBytes,
+  });
+  assert.equal(uploadedV2.status, 200);
+
+  const list = await (await call('/api/decks')).json();
+  assert.equal(list.decks[0].previewRevision, 2);
+  assert.equal('image' in list.decks[0], false);
+
+  const shared = (await (await call(`/api/shared-decks/${deck.shareToken}`, { signed: false })).json()).deck;
+  assert.equal(shared.previewRevision, 2);
+  assert.equal(shared.previewType, 'image/png');
+  assert.equal(shared.shareToken, deck.shareToken);
+  assert.equal('image' in shared, false);
+
+  const versionTag = `${shared.previewRevision}-${shared.previewUpdatedAt}`;
+  const getImmutable = await serveDeckPreviewImage(
+    new Request(`${ORIGIN}/og/share/${deck.shareToken}.png?v=${versionTag}`),
+    env,
+    null,
+    deck.shareToken,
+  );
+  assert.equal(getImmutable.status, 200);
+  assert.equal(getImmutable.headers.get('Content-Type'), 'image/png');
+  assert.equal(getImmutable.headers.get('Cache-Control'), 'public, max-age=31536000, immutable');
+  assert.deepEqual(new Uint8Array(await getImmutable.arrayBuffer()), pngBytes);
+
+  const getUnversioned = await serveDeckPreviewImage(
+    new Request(`${ORIGIN}/og/share/${deck.shareToken}.png`),
+    env,
+    null,
+    deck.shareToken,
+  );
+  assert.equal(getUnversioned.headers.get('Cache-Control'), 'public, max-age=300');
+
+  const headRes = await serveDeckPreviewImage(
+    new Request(`${ORIGIN}/og/share/${deck.shareToken}.png`, { method: 'HEAD' }),
+    env,
+    null,
+    deck.shareToken,
+  );
+  assert.equal(headRes.status, 200);
+  assert.equal(headRes.headers.get('Content-Length'), String(pngBytes.byteLength));
+  assert.equal((await headRes.arrayBuffer()).byteLength, 0);
+
+  // D1 in production returns BLOB columns as JS arrays of numbers instead of Uint8Array.
+  const arrayBlobEnv = {
+    DB: {
+      prepare: () => ({
+        bind: () => ({
+          first: async () => ({
+            image: Array.from(jpegBytes),
+            content_type: 'image/jpeg',
+            revision: 2,
+            updated_at: shared.previewUpdatedAt,
+          }),
+        }),
+      }),
+    },
+  };
+  const d1BlobRes = await serveDeckPreviewImage(
+    new Request(`${ORIGIN}/og/share/${deck.shareToken}.jpg?v=${versionTag}`),
+    arrayBlobEnv,
+    null,
+    deck.shareToken,
+  );
+  assert.equal(d1BlobRes.status, 200);
+  assert.deepEqual(new Uint8Array(await d1BlobRes.arrayBuffer()), jpegBytes);
+
+  await call(`/api/decks/${deck.id}`, { method: 'DELETE' });
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM deck_previews').get().n, 0);
+  const afterDelete = await serveDeckPreviewImage(
+    new Request(`${ORIGIN}/og/share/${deck.shareToken}.png`),
+    env,
+    null,
+    deck.shareToken,
+  );
+  assert.equal(afterDelete.status, 404);
 });

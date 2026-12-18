@@ -25,11 +25,12 @@ export function jsonRequest(path, { method = 'GET', auth = null, body, headers =
       requestHeaders['X-Atlas-CSRF'] = auth.csrf;
     }
   }
-  if (body !== undefined) requestHeaders['Content-Type'] = 'application/json';
+  const isBinary = body instanceof Uint8Array || body instanceof Blob;
+  if (body !== undefined && !isBinary) requestHeaders['Content-Type'] = 'application/json';
   return new Request(origin + path, {
     method,
     headers: requestHeaders,
-    ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }),
+    ...(body === undefined ? {} : { body: isBinary || typeof body === 'string' ? body : JSON.stringify(body) }),
   });
 }
 

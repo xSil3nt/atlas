@@ -5,7 +5,7 @@ import { uploadAtlas } from './upload.js';
 import { HttpError, json } from './http.js';
 import { authRoute, clientAddress, rateLimit } from './auth.js';
 import { accountsRoute } from './accounts.js';
-import { decksRoute, loadSharedDeck } from './decks.js';
+import { decksRoute, loadSharePreviewMeta, loadSharedDeck, serveDeckPreviewImage, serveSharePreviewImage, uploadSharePreview } from './decks.js';
 import { eventsRoute, loadEventPreview } from './events.js';
 import { deckPreview, eventPreview } from './deck-preview.js';
 import { cardEditorRoute } from './card-editor.js';
@@ -23,8 +23,24 @@ function firstQueryCardName(params) {
   return null;
 }
 
+function querySectionCount(encoded) {
+  if (!encoded) return 0;
+  try {
+    let total = 0;
+    for (const part of atob(encoded).split(';')) {
+      const sep = part.lastIndexOf(':');
+      if (sep <= 0) continue;
+      const count = Number(part.slice(sep + 1));
+      if (Number.isSafeInteger(count) && count > 0) total += count;
+    }
+    return total;
+  } catch {
+    return 0;
+  }
+}
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname;
     try {
@@ -54,17 +70,34 @@ export default {
           }
           return await uploadAtlas(request, env);
         }
+        if (path === '/api/share-preview') {
+          if (request.method === 'POST') {
+            if (request.headers.get('Origin') !== env.APP_ORIGIN) throw new HttpError(403, 'Open Atlas to generate a share preview.');
+            await rateLimit(env, 'share-preview:' + clientAddress(request), 20);
+          }
+          return await uploadSharePreview(request, env);
+        }
         return await authRoute(request, env, url) ?? await accountsRoute(request, env, url)
           ?? await decksRoute(request, env, url) ?? await eventsRoute(request, env, url)
           ?? await cardEditorRoute(request, env, url)
           ?? json({ error: 'Not found.' }, 404);
+      }
+      const ogDeck = /^\/og\/share\/([a-f0-9]{64})\.(jpg|png)$/.exec(path);
+      if (ogDeck) {
+        if (env.APP_ORIGIN && url.origin !== env.APP_ORIGIN) throw new HttpError(404, 'Not found.');
+        return await serveDeckPreviewImage(request, env, ctx, ogDeck[1]);
+      }
+      const ogCard = /^\/og\/card\/([a-f0-9]{24})\.(jpg|png)$/.exec(path);
+      if (ogCard) {
+        if (env.APP_ORIGIN && url.origin !== env.APP_ORIGIN) throw new HttpError(404, 'Not found.');
+        return await serveSharePreviewImage(request, env, ctx, ogCard[1]);
       }
       if (legacyMode(path) || path === '/share' || path.startsWith('/share/') || path === '/events' || path.startsWith('/events/')) {
         const html = await env.ASSETS.fetch(new Request(new URL('/', url), request));
         const shared = /^\/share\/([a-f0-9]{64})$/.exec(path);
         if (shared && request.method === 'GET' && url.origin === env.APP_ORIGIN) {
           const deck = env.DB ? await loadSharedDeck(env, shared[1]) : null;
-          if (deck) {
+          if (deck && !deck.previewRevision) {
             const coverPath = deck.cover || Object.keys(deck.contents?.main || {})[0] || Object.keys(deck.contents?.resource || {})[0];
             if (coverPath && deck.catalogSha) deck.imageUrl = eventArtworkUrl(env, deck.catalogSha, coverPath);
           }
@@ -93,7 +126,23 @@ export default {
               }
             } catch {}
           }
-          return deckPreview(html, { name: name || 'Shared deck', description: desc, mode, cover, catalogSha, imageUrl }, env.APP_ORIGIN, path + url.search);
+          const previewParam = (url.searchParams.get('p') || '').trim();
+          const sharePreview = /^[a-f0-9]{24}$/.test(previewParam) && env.DB
+            ? await loadSharePreviewMeta(env, previewParam)
+            : null;
+          const mainCount = querySectionCount(url.searchParams.get('deck'));
+          const resourceCount = querySectionCount(url.searchParams.get('res'));
+          const counts = (mainCount || resourceCount) ? { main: mainCount, resource: resourceCount } : null;
+          return deckPreview(html, {
+            name: name || 'Shared deck',
+            description: desc,
+            mode,
+            cover,
+            catalogSha,
+            imageUrl,
+            counts,
+            ...(sharePreview || {}),
+          }, env.APP_ORIGIN, path + url.search);
         }
         const eventMatch = /^\/events\/([a-f0-9]{64})$/.exec(path);
         if (eventMatch && request.method === 'GET' && url.origin === env.APP_ORIGIN) {
