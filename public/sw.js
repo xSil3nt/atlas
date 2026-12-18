@@ -1,6 +1,7 @@
 const CACHE_NAME = 'atlas-shell-v2';
 const PRECACHE_URLS = [
   '/',
+  '/favicon.ico',
   '/manifest.webmanifest',
   '/icons/icon.svg',
   '/icons/icon-192.png',
@@ -27,6 +28,7 @@ const STATIC_PREFIXES = [
 ];
 
 const STATIC_FILES = new Set([
+  '/favicon.ico',
   '/catalog-fallback.json',
   '/manifest.webmanifest',
 ]);
