@@ -93,7 +93,9 @@ export function mountDeckLibrary({
   const listPane = h('div', { className: 'deck-library__list-pane' }, [filters, rows]);
 
   const editor = h('section', { className: 'deck-library__editor', hidden: '' });
-  const editorArt = h('img', { className: 'deck-library__editor-art', alt: '', hidden: '' });
+  const editorArt = h('img', { alt: '' });
+  const coverPlaceholder = h('span', { text: 'Change cover', hidden: '' });
+  const coverButton = h('button', { type: 'button', className: 'deck-library__editor-art', 'aria-label': 'Change cover', hidden: '' }, [editorArt, coverPlaceholder]);
   const editorHeading = h('h3', { className: 'deck-library__editor-heading' });
   const nameInput = h('input', { className: 'deck-library__name-input', maxlength: '80', 'aria-label': 'Deck name', hidden: '' });
   const heroTitleRow = h('div', { className: 'deck-library__hero-title-row' }, [editorHeading, nameInput]);
@@ -102,20 +104,19 @@ export function mountDeckLibrary({
 
   const openButton = h('button', { type: 'button', className: 'atlas-primary', text: 'Open in builder' });
   const copyLinkButton = h('button', { type: 'button', className: 'atlas-ghost', text: 'Copy link' });
-  const coverMenuBtn = h('button', { type: 'button', role: 'menuitem', text: 'Change cover' });
   const testHandMenuBtn = h('button', { type: 'button', role: 'menuitem', text: 'Test hand' });
   const duplicateMenuBtn = h('button', { type: 'button', role: 'menuitem', text: 'Duplicate' });
   const versionsMenuBtn = h('button', { type: 'button', role: 'menuitem', text: 'Version history' });
   const deleteMenuBtn = h('button', { type: 'button', role: 'menuitem', className: 'deck-library__more-danger', text: 'Delete' });
   const moreMenuList = h('div', { className: 'deck-library__more-menu', role: 'menu' }, [
-    coverMenuBtn, testHandMenuBtn, duplicateMenuBtn, versionsMenuBtn, h('hr'), deleteMenuBtn,
+    testHandMenuBtn, duplicateMenuBtn, versionsMenuBtn, h('hr'), deleteMenuBtn,
   ]);
   const moreSummary = h('summary', { className: 'atlas-ghost', text: '⋯', 'aria-label': 'More actions' });
   const moreMenu = h('details', { className: 'deck-library__more' }, [moreSummary, moreMenuList]);
 
   const heroActions = h('div', { className: 'deck-library__hero-actions' }, [openButton, copyLinkButton, moreMenu]);
   const heroInfo = h('div', { className: 'deck-library__hero-info' }, [heroTitleRow, editorMeta, breakdownStrip, heroActions]);
-  const deckHero = h('div', { className: 'deck-library__hero' }, [editorArt, heroInfo]);
+  const deckHero = h('div', { className: 'deck-library__hero' }, [coverButton, heroInfo]);
 
   const conflictCopy = h('p', { text: '' });
   const conflictDiff = h('ul', { className: 'deck-library__conflict-diff' });
@@ -492,16 +493,14 @@ export function mountDeckLibrary({
     else if (isPending) editorMeta.append(h('span', { className: 'atlas-pill', 'data-tone': 'warning', text: 'Sync pending' }));
 
     const artUrl = coverUrl(value);
+    const canChangeCover = !isConflict && Boolean(mainCount || resourceCount);
+    coverButton.hidden = !artUrl && !canChangeCover;
+    coverButton.disabled = !canChangeCover;
+    coverButton.title = canChangeCover ? 'Click to change cover' : '';
     editorArt.hidden = !artUrl;
-    if (artUrl) {
-      editorArt.src = artUrl;
-      const coverPath = value.cover || Object.keys(main)[0] || Object.keys(resource)[0];
-      const coverCard = cardMeta(coverPath) || { name: value.name, url: artUrl };
-      editorArt.onclick = () => openCardPreview?.(coverCard);
-      attachPreview?.(editorArt, coverCard);
-    } else {
-      editorArt.removeAttribute('src');
-    }
+    coverPlaceholder.hidden = Boolean(artUrl);
+    if (artUrl) editorArt.src = artUrl;
+    else editorArt.removeAttribute('src');
 
     renderDeckBreakdown(breakdownStrip, main, cardMeta, { packsOpened: value.packsOpened, mode: value.mode });
 
@@ -531,7 +530,6 @@ export function mountDeckLibrary({
     copyLinkButton.hidden = !currentShareUrl;
 
     moreMenu.hidden = isConflict;
-    coverMenuBtn.hidden = !mainCount && !resourceCount;
     testHandMenuBtn.hidden = !mainCount && !resourceCount;
     versionsMenuBtn.hidden = !isCloud;
 
@@ -1359,7 +1357,7 @@ export function mountDeckLibrary({
     }, 0);
   });
 
-  coverMenuBtn.addEventListener('click', () => { moreMenu.open = false; openCoverDialog(); });
+  coverButton.addEventListener('click', () => { moreMenu.open = false; openCoverDialog(); });
   testHandMenuBtn.addEventListener('click', () => {
     moreMenu.open = false;
     const value = currentSelectedValue();
