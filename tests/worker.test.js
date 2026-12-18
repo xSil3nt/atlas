@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import worker from '../worker/index.js';
 import { uploadAtlas } from '../worker/upload.js';
 import { MAX_ATLAS_UPLOAD_BYTES } from '../shared/catalog.js';
+import { createMemoryD1 } from './d1-helper.js';
 
 const origin = 'http://127.0.0.1:8787';
 
@@ -78,4 +79,85 @@ test('ImgBB upload rejects unexpected hosts and returns 502 on provider failure'
   }), { status: 502 });
 
   await assert.rejects(uploadAtlas(makeRequest(), env, async () => Response.json({ error: 'down' }, { status: 500 })), { status: 502 });
+});
+
+test('Worker routes /og/share/:token.jpg to stored preview bytes and rejects non-GET methods', async () => {
+  const { sql, DB } = createMemoryD1(['0001_catalog.sql', '0002_accounts.sql', '0003_decks.sql', '0007_deck_previews.sql'], { foreignKeys: true });
+  const userId = '1'.repeat(64);
+  const deckId = '2'.repeat(64);
+  const shareToken = '3'.repeat(64);
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+
+  sql.prepare('INSERT INTO users(id, discord_id, display_name) VALUES (?, ?, ?)').run(userId, '123456', 'Tester');
+  sql.prepare('INSERT INTO decks(id, owner, mode, name, share_token, revision, contents) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(deckId, userId, 'normal', 'Test Deck', shareToken, 1, '{"main":{},"resource":{}}');
+
+  const env = { APP_ORIGIN: origin, DB };
+
+  const missing = await worker.fetch(new Request(`${origin}/og/share/${shareToken}.jpg`), env);
+  assert.equal(missing.status, 404);
+
+  sql.prepare('INSERT INTO deck_previews(deck_id, revision, content_type, theme_color, image, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(deckId, 1, 'image/jpeg', '#f4956a', jpeg, 1700000000);
+
+  const present = await worker.fetch(new Request(`${origin}/og/share/${shareToken}.jpg?v=1-1700000000`), env);
+  assert.equal(present.status, 200);
+  assert.equal(present.headers.get('Content-Type'), 'image/jpeg');
+  assert.equal(present.headers.get('Cache-Control'), 'public, max-age=31536000, immutable');
+  assert.deepEqual(new Uint8Array(await present.arrayBuffer()), jpeg);
+
+  const badMethod = await worker.fetch(new Request(`${origin}/og/share/${shareToken}.jpg`, { method: 'POST' }), env);
+  assert.equal(badMethod.status, 405);
+});
+
+test('Worker uploads stateless share previews via POST /api/share-preview and serves /og/card/:id.jpg', async () => {
+  const { DB } = createMemoryD1(['0001_catalog.sql', '0002_accounts.sql', '0003_decks.sql', '0007_deck_previews.sql'], { foreignKeys: true });
+  const env = { APP_ORIGIN: origin, DB };
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
+
+  const wrongOrigin = await worker.fetch(new Request(`${origin}/api/share-preview`, {
+    method: 'POST',
+    headers: { Origin: 'https://evil.example', 'Content-Type': 'image/jpeg' },
+    body: jpeg,
+  }), env);
+  assert.equal(wrongOrigin.status, 403);
+
+  const badType = await worker.fetch(new Request(`${origin}/api/share-preview`, {
+    method: 'POST',
+    headers: { Origin: origin, 'Content-Type': 'image/webp' },
+    body: jpeg,
+  }), env);
+  assert.equal(badType.status, 415);
+
+  const badBytes = await worker.fetch(new Request(`${origin}/api/share-preview`, {
+    method: 'POST',
+    headers: { Origin: origin, 'Content-Type': 'image/jpeg' },
+    body: new Uint8Array([1, 2, 3, 4]),
+  }), env);
+  assert.equal(badBytes.status, 415);
+
+  const uploaded = await worker.fetch(new Request(`${origin}/api/share-preview`, {
+    method: 'POST',
+    headers: { Origin: origin, 'Content-Type': 'image/jpeg', 'X-Atlas-Theme-Color': '#9333ea' },
+    body: jpeg,
+  }), env);
+  assert.equal(uploaded.status, 200);
+  const payload = await uploaded.json();
+  assert.match(payload.id, /^[a-f0-9]{24}$/);
+  assert.equal(payload.themeColor, '#9333ea');
+  assert.equal(payload.contentType, 'image/jpeg');
+
+  const getRes = await worker.fetch(new Request(`${origin}/og/card/${payload.id}.jpg`), env);
+  assert.equal(getRes.status, 200);
+  assert.equal(getRes.headers.get('Content-Type'), 'image/jpeg');
+  assert.equal(getRes.headers.get('Cache-Control'), 'public, max-age=31536000, immutable');
+  assert.deepEqual(new Uint8Array(await getRes.arrayBuffer()), jpeg);
+
+  const headRes = await worker.fetch(new Request(`${origin}/og/card/${payload.id}.jpg`, { method: 'HEAD' }), env);
+  assert.equal(headRes.status, 200);
+  assert.equal(headRes.headers.get('Content-Length'), String(jpeg.byteLength));
+  assert.equal((await headRes.arrayBuffer()).byteLength, 0);
+
+  const badMethod = await worker.fetch(new Request(`${origin}/og/card/${payload.id}.jpg`, { method: 'POST' }), env);
+  assert.equal(badMethod.status, 405);
 });

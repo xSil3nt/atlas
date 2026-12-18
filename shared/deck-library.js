@@ -219,6 +219,68 @@ export function mountDeckLibrary({
   let currentShareUrl = '';
   let editingName = false;
   let editingDesc = false;
+  const previewUploads = new Map();
+
+  function ensureDeckPreview(deck, { force = false } = {}) {
+    if (!activeAccountId || !deck?.id || !deck?.revision || typeof document === 'undefined') {
+      return Promise.resolve(null);
+    }
+    if (!force && deck.previewRevision === deck.revision) {
+      return Promise.resolve(null);
+    }
+    const mainTotal = totalCards(deck.contents?.main);
+    const resTotal = totalCards(deck.contents?.resource);
+    if (!mainTotal && !resTotal) {
+      return Promise.resolve(null);
+    }
+    const key = `${deck.id}:${deck.revision}${force ? ':force' : ''}`;
+    if (previewUploads.has(key)) return previewUploads.get(key);
+
+    const task = (async () => {
+      try {
+        const { renderDeckPreviewBlob } = await import('./deck-preview-card.js');
+        const payload = await renderDeckPreviewBlob(deck, {
+          cardMeta,
+          artworkByPath,
+          author: getAccount()?.name || null,
+        });
+        const result = await fetchAccount(`/api/decks/${deck.id}/preview`, {
+          method: 'PUT',
+          body: payload.blob,
+          headers: {
+            'Content-Type': payload.contentType,
+            'X-Atlas-Deck-Revision': String(deck.revision),
+            'X-Atlas-Theme-Color': payload.themeColor,
+          },
+        });
+        const target = cloudDecks.find(item => item.id === deck.id);
+        if (target && Number(result?.previewRevision) >= Number(target.previewRevision || 0)) {
+          target.previewRevision = result.previewRevision;
+          persistAccount();
+        }
+        return result;
+      } catch {
+        return null;
+      } finally {
+        previewUploads.delete(key);
+      }
+    })();
+
+    previewUploads.set(key, task);
+    return task;
+  }
+
+  function ensureActivePreview() {
+    if (!activeCloudId || !activeAccountId) return null;
+    const deck = cloudDecks.find(item => item.id === activeCloudId);
+    if (!deck) return null;
+    const hasConflict = conflicts.some(c => c.deckId === deck.id);
+    const isPending = pending.some(item => item.deckId === deck.id);
+    const dirty = JSON.stringify(stableDeckContents(snapshot()))
+      !== JSON.stringify(stableDeckContents(deck));
+    if (hasConflict || isPending || dirty) return null;
+    return ensureDeckPreview(deck);
+  }
 
   function toast(message, tone = 'info') {
     if (!message) return;
@@ -473,6 +535,10 @@ export function mountDeckLibrary({
     testHandMenuBtn.hidden = !mainCount && !resourceCount;
     versionsMenuBtn.hidden = !isCloud;
 
+    if (isCloud && !isPending && value.previewRevision !== value.revision) {
+      ensureDeckPreview(value);
+    }
+
     renderDeckSections(cardsPreview, {
       main,
       resource,
@@ -579,6 +645,7 @@ export function mountDeckLibrary({
       const response = await fetchAccount(`/api/decks/${deck.id}`, { method: 'PATCH', body });
       Object.assign(deck, response.deck || response);
       persistAccount('Deck updated.');
+      ensureDeckPreview(deck);
       selected = { ...cloudLocal(deck), source: 'account' };
       selectDeck(selected);
       emitActiveDeck();
@@ -850,6 +917,7 @@ export function mountDeckLibrary({
         for (const newer of pending.filter(value => value.kind === 'patch' && value.deckId === deck.id)) {
           newer.body.expectedRevision = deck.revision;
         }
+        ensureDeckPreview(deck);
       } catch (error) {
         if (/changed elsewhere|revision|conflict/i.test(error.message || '')) {
           if (error.data?.current) cloudDecks = [error.data.current, ...cloudDecks.filter(deck => deck.id !== error.data.current.id)];
@@ -915,6 +983,7 @@ export function mountDeckLibrary({
       cloudDecks = [created, ...cloudDecks.filter(deck => deck.id !== created.id)];
       conflicts = conflicts.filter(deck => deck.id !== local.id);
       persistAccount('Saved as a new deck.');
+      ensureDeckPreview(created);
       selectDeck({ ...cloudLocal(created), source: 'account' });
     } catch (error) {
       toast(error.message || 'Could not save conflict copy.', 'warning');
@@ -936,6 +1005,7 @@ export function mountDeckLibrary({
       Object.assign(deck, response.deck || response);
       versionsDialog.close();
       persistAccount(`Restored version ${revision}.`);
+      ensureDeckPreview(deck);
       if (activeCloudId === deck.id) {
         await preserveWorking(deck);
         applyWorkingDeck({
@@ -1001,6 +1071,7 @@ export function mountDeckLibrary({
           const response = await fetchAccount(`/api/decks/${deck.id}`, { method: 'PATCH', body });
           Object.assign(deck, response.deck || response);
           persistAccount('Deck updated.');
+          ensureDeckPreview(deck);
           emitActiveDeck('synced');
           if (library.isConnected) selectDeck({ ...cloudLocal(deck), source: 'account' });
           return true;
@@ -1076,6 +1147,7 @@ export function mountDeckLibrary({
       newName.value = '';
       newDescription.value = '';
       persistAccount('Deck saved.');
+      ensureDeckPreview(created);
       emitActiveDeck('synced');
       if (library.isConnected) selectDeck({ ...cloudLocal(created), source: 'account' });
       else render();
@@ -1114,6 +1186,7 @@ export function mountDeckLibrary({
       const created = response.deck || response;
       cloudDecks.unshift(created);
       persistAccount('Deck duplicated.');
+      ensureDeckPreview(created);
       selectDeck({ ...cloudLocal(created), source: 'account' });
     } catch (error) {
       toast(error.message || 'Could not duplicate deck.', 'warning');
@@ -1188,6 +1261,7 @@ export function mountDeckLibrary({
     const created = response.deck || response;
     cloudDecks = [created, ...cloudDecks.filter(item => item.id !== created.id)];
     persistAccount();
+    ensureDeckPreview(created);
     render();
   }
 
@@ -1198,12 +1272,44 @@ export function mountDeckLibrary({
 
   openButton.addEventListener('click', openSelected);
   copyLinkButton.addEventListener('click', async () => {
-    if (!currentShareUrl) return;
-    if (await copyText(currentShareUrl)) {
-      flashCopied(copyLinkButton, 'Copy link', { label: 'Copied', duration: 1500 });
-      toast('Link copied.', 'success');
-    } else {
-      toast('Could not copy link.', 'warning');
+    if (!currentShareUrl || copyLinkButton.disabled) return;
+    const source = selected?.source;
+    const value = currentSelectedValue();
+    if (!value || source === 'conflict') return;
+
+    copyLinkButton.disabled = true;
+    let targetUrl = currentShareUrl;
+    let copied = false;
+    try {
+      if (source === 'account') {
+        if (value.previewRevision !== value.revision) {
+          copied = await copyText(targetUrl).catch(() => false);
+          copyLinkButton.textContent = 'Preparing…';
+          await ensureDeckPreview(value);
+        }
+      } else if (source === 'device') {
+        copyLinkButton.textContent = 'Preparing…';
+        const { uploadStatelessSharePreview } = await import('./deck-preview-card.js');
+        const uploaded = await uploadStatelessSharePreview(value, {
+          cardMeta,
+          artworkByPath,
+          author: null,
+        });
+        if (buildShareUrl) {
+          targetUrl = buildShareUrl(value, { previewId: uploaded?.id || null }) || targetUrl;
+        }
+      }
+      copied = (await copyText(targetUrl).catch(() => false)) || copied;
+      if (copied) {
+        flashCopied(copyLinkButton, 'Copy link', { label: 'Copied', duration: 1500 });
+        toast('Link copied.', 'success');
+      } else {
+        copyLinkButton.textContent = 'Copy link';
+        toast('Could not copy link.', 'warning');
+      }
+    } finally {
+      copyLinkButton.disabled = false;
+      if (copyLinkButton.textContent === 'Preparing…') copyLinkButton.textContent = 'Copy link';
     }
   });
 
@@ -1380,6 +1486,7 @@ export function mountDeckLibrary({
     detachActiveDeck,
     getSavedDecks,
     getActiveShareInfo,
+    ensureActivePreview,
     preserveWorking,
     clearAccountCache: id => clearAccountDeckCache(id, localStorage),
     get decks() { return localDecks; },

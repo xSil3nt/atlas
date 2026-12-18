@@ -1634,28 +1634,67 @@ function attachPreviewListeners(slot, card) {
   }, true);
 }
 
-function copyDeckLink() {
-  const active = deckLibrary?.getActiveShareInfo?.();
-  let shareUrl = '';
-  if (active?.synced && active.deck?.shareToken) {
-    shareUrl = `${location.origin}/share/${active.deck.shareToken}`;
-  } else {
-    shareUrl = buildShareUrl({
-      mode,
-      name: active?.deck?.name || '',
-      description: active?.deck?.description || '',
-      contents: snapshot(),
-    });
+let sharingDeck = false;
+async function copyDeckLink() {
+  if (sharingDeck) return;
+  sharingDeck = true;
+  const btn = document.getElementById('share-btn');
+  const orig = btn?.textContent || 'Share';
+  if (btn) btn.disabled = true;
+  let resetTimer = null;
+
+  try {
+    let active = deckLibrary?.getActiveShareInfo?.();
+    if (active?.deck?.source === 'account' && !active.synced) {
+      if (btn) btn.textContent = 'Preparing…';
+      await deckLibrary?.syncPending?.();
+      active = deckLibrary?.getActiveShareInfo?.();
+    }
+
+    let shareUrl = '';
+    let earlyCopy = false;
+    if (active?.synced && active.deck?.shareToken) {
+      shareUrl = `${location.origin}/share/${active.deck.shareToken}`;
+      earlyCopy = await copyText(shareUrl).catch(() => false);
+      if (active.deck.previewRevision !== active.deck.revision) {
+        if (btn) btn.textContent = 'Preparing…';
+        await deckLibrary?.ensureActivePreview?.();
+      }
+    } else {
+      const deckObj = {
+        mode,
+        name: active?.deck?.name || '',
+        description: active?.deck?.description || '',
+        cover: active?.deck?.cover || null,
+        contents: snapshot(),
+        packsOpened: mode === 'pack' ? packsOpened : 0,
+        catalogSha: allCards?.sha || null,
+      };
+      if (btn) btn.textContent = 'Preparing…';
+      const { uploadStatelessSharePreview } = await import('./shared/deck-preview-card.js');
+      const uploaded = await uploadStatelessSharePreview(deckObj, {
+        cardMeta: path => cardsByPath.get(path) || null,
+        artworkByPath: null,
+        author: atlasAccount()?.name || null,
+      }).catch(() => null);
+      shareUrl = buildShareUrl(deckObj, { previewId: uploaded?.id || null });
+    }
+
+    if (!shareUrl) return;
+    const copied = (await copyText(shareUrl).catch(() => false)) || earlyCopy;
+    showToast(copied ? 'Deck link copied' : 'Could not copy link.', copied ? 'success' : 'warning');
+
+    if (btn) {
+      btn.textContent = copied ? 'Copied!' : orig;
+      resetTimer = setTimeout(() => { btn.textContent = orig; }, 1500);
+    }
+  } finally {
+    sharingDeck = false;
+    if (btn) {
+      btn.disabled = false;
+      if (!resetTimer && btn.textContent === 'Preparing…') btn.textContent = orig;
+    }
   }
-  if (!shareUrl) return;
-
-  copyText(shareUrl);
-  showToast("Deck link copied", "success");
-
-  const btn = document.getElementById("share-btn");
-  const orig = btn.textContent;
-  btn.textContent = "Copied!";
-  setTimeout(() => { btn.textContent = orig; }, 1500);
 }
 
 async function saveSharedDeck(deck) {
@@ -1663,7 +1702,7 @@ async function saveSharedDeck(deck) {
   await deckLibrary.copyToLibrary(deck);
 }
 
-function buildShareUrl(deck) {
+function buildShareUrl(deck, { previewId = null } = {}) {
   if (!deck) return '';
   if (deck.shareToken) return `${location.origin}/share/${deck.shareToken}`;
   const cardLabel = path => cardsByPath.get(path)?.name || path.split('/').pop().replace(/\.(png|jpe?g|webp)$/i, '');
@@ -1683,6 +1722,9 @@ function buildShareUrl(deck) {
     if (name && name !== 'Untitled deck') url.searchParams.set('name', name.slice(0, 80));
     const desc = (deck.description || '').trim();
     if (desc) url.searchParams.set('desc', desc.slice(0, 500));
+    if (typeof previewId === 'string' && /^[a-f0-9]{24}$/.test(previewId)) {
+      url.searchParams.set('p', previewId);
+    }
     return url.toString();
   } catch {
     return '';
