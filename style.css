@@ -58,6 +58,7 @@ body {
   display: flex;
   flex-direction: column;
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
 }
@@ -1814,6 +1815,7 @@ header h1 {
     right: 0;
     width: 100%;
     max-height: 75vh;
+    max-height: 75dvh;
     border-left: none;
     border-top: 1px solid var(--border);
     border-radius: var(--radius-lg) var(--radius-lg) 0 0;
@@ -1862,7 +1864,7 @@ header h1 {
     display: flex;
     align-items: center;
     gap: 4px;
-    bottom: max(20px, env(safe-area-inset-bottom, 0) + 12px);
+    bottom: max(20px, calc(env(safe-area-inset-bottom, 0px) + 12px));
   }
 
   #deck-fab[hidden] { display: none !important; }
@@ -1937,11 +1939,11 @@ header h1 {
     right: 16px;
     padding: 10px 14px;
     font-size: 0.8rem;
-    bottom: max(16px, env(safe-area-inset-bottom, 0) + 10px);
+    bottom: max(16px, calc(env(safe-area-inset-bottom, 0px) + 10px));
   }
 
   #toast-container {
-    bottom: max(80px, env(safe-area-inset-bottom, 0) + 72px);
+    bottom: max(80px, calc(env(safe-area-inset-bottom, 0px) + 72px));
     width: calc(100% - 32px);
   }
 
