@@ -1,9 +1,9 @@
-const CACHE_NAME = 'atlas-shell-v2';
+const CACHE_NAME = 'atlas-shell-v3';
 const PRECACHE_URLS = [
   '/',
   '/favicon.ico',
   '/manifest.webmanifest',
-  '/icons/icon.svg',
+  '/icons/icon-512.png',
   '/icons/icon-192.png',
 ];
 
