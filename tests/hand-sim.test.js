@@ -51,14 +51,14 @@ test('createHandSession deals opening hands, preserves exact cards on mulligans,
     return seed / 233280;
   };
 
-  const session = createHandSession({ main, resource, mainStart: 5, resourceStart: 2, random: rng });
+  const session = createHandSession({ main, resource, random: rng });
   let state = session.getState();
   assert.equal(state.turn, 1);
   assert.equal(state.mulligans, 0);
   assert.equal(state.mainHand.length, 5);
   assert.equal(state.mainRemaining, 5);
-  assert.equal(state.resourceDrawn.length, 2);
-  assert.equal(state.resourceRemaining, 4);
+  assert.equal(state.resourceDrawn.length, 1);
+  assert.equal(state.resourceRemaining, 5);
 
   // Selective mulligan of 2 cards preserves hand size and increments mulligan counter
   const toReplace = state.mainHand.slice(0, 2).map(c => c.instanceId);
@@ -72,8 +72,8 @@ test('createHandSession deals opening hands, preserves exact cards on mulligans,
   assert.equal(state.turn, 2);
   assert.equal(state.mainHand.length, 6);
   assert.equal(state.mainRemaining, 4);
-  assert.equal(state.resourceDrawn.length, 3);
-  assert.equal(state.resourceRemaining, 3);
+  assert.equal(state.resourceDrawn.length, 2);
+  assert.equal(state.resourceRemaining, 4);
   assert.equal(state.mainHand.at(-1).drawnTurn, 2);
 
   // Live odds reflect remaining copies / remaining deck
@@ -84,14 +84,11 @@ test('createHandSession deals opening hands, preserves exact cards on mulligans,
   assert.equal(aOdds.totalCopies, 3);
   assert.ok(Math.abs(aOdds.openingChance - hypergeometricAtLeast(10, 3, 5, 1)) < 1e-12);
 
-  // Full mulligan resets turn to 1 and redeals mainStart cards
-  state = session.mulliganAll();
-  assert.equal(state.turn, 1);
-  assert.equal(state.mulligans, 2);
-  assert.equal(state.mainHand.length, 5);
-  assert.equal(state.mainRemaining, 5);
-  assert.equal(state.resourceDrawn.length, 2);
-  assert.equal(state.resourceRemaining, 4);
+  assert.deepEqual(session.mulliganAll(), state);
+  assert.deepEqual(session.mulliganSelected(toReplace), state);
+  const [res] = session.getDrawOdds('resource');
+  assert.ok(Math.abs(res.openingChance - res.totalCopies / 6) < 1e-12);
+  assert.equal(res.byTurn3Chance, hypergeometricAtLeast(6, res.totalCopies, 3));
 
   // Drawing past deck exhaustion stops gracefully without errors
   session.drawMain(20);
@@ -104,4 +101,23 @@ test('createHandSession deals opening hands, preserves exact cards on mulligans,
 
   const emptyOdds = session.getDrawOdds('main');
   assert.ok(emptyOdds.every(item => item.nextDrawChance === 0));
+});
+
+test('only the opening hand can be mulliganed, before manual draws', () => {
+  const session = createHandSession({ main: { A: 10 }, resource: { B: 4 } });
+  const initial = session.getState();
+  assert.equal(initial.canMulligan, true);
+  const swapped = session.mulliganAll();
+  assert.deepEqual(swapped.resourceDrawn, initial.resourceDrawn);
+  assert.equal(swapped.mainHand.length, 5);
+  assert.equal(swapped.canMulligan, false);
+  assert.deepEqual(session.mulliganAll(), swapped);
+  for (const draw of [session.drawMain, session.drawResource]) {
+    assert.equal(session.newHand().canMulligan, true);
+    draw();
+    const after = session.getState();
+    assert.equal(after.turn, 1);
+    assert.equal(after.canMulligan, false);
+    assert.deepEqual(session.mulliganAll(), after);
+  }
 });

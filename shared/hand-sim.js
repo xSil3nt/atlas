@@ -1,11 +1,8 @@
 import { fallbackCardName } from './dom.js';
 import { identity } from './inventory.js';
 
-function clampStartSize(value, fallback) {
-  const num = Number(value);
-  if (!Number.isFinite(num)) return fallback;
-  return Math.max(0, Math.min(10, Math.trunc(num)));
-}
+const MAIN_START = 5;
+const RESOURCE_START = 1;
 
 export function expandDeckSection(counts, cardMeta = null) {
   const entries = Object.entries(counts || {})
@@ -75,15 +72,11 @@ export function createHandSession({
   main = {},
   resource = {},
   cardMeta = null,
-  mainStart = 5,
-  resourceStart = 2,
   random = Math.random,
 } = {}) {
   const baseMain = expandDeckSection(main, cardMeta);
   const baseResource = expandDeckSection(resource, cardMeta);
 
-  let startMainCount = clampStartSize(mainStart, 5);
-  let startResourceCount = clampStartSize(resourceStart, 2);
   let turn = 1;
   let mulligans = 0;
   let mainLibrary = [];
@@ -101,34 +94,29 @@ export function createHandSession({
     return drawn;
   }
 
-  function newHand(overrides = {}) {
-    if (overrides.mainStart !== undefined) startMainCount = clampStartSize(overrides.mainStart, startMainCount);
-    if (overrides.resourceStart !== undefined) startResourceCount = clampStartSize(overrides.resourceStart, startResourceCount);
+  function newHand() {
     turn = 1;
     mulligans = 0;
     mainLibrary = shuffleCards(baseMain, random);
     resourceLibrary = shuffleCards(baseResource, random);
     mainHand = [];
     resourceDrawn = [];
-    drawFrom(mainLibrary, mainHand, startMainCount);
-    drawFrom(resourceLibrary, resourceDrawn, startResourceCount);
+    drawFrom(mainLibrary, mainHand, MAIN_START);
+    drawFrom(resourceLibrary, resourceDrawn, RESOURCE_START);
     return getState();
+  }
+
+  function canMulligan() {
+    return turn === 1 && !mulligans && mainHand.length > 0 &&
+      mainHand.length <= MAIN_START && resourceDrawn.length <= RESOURCE_START;
   }
 
   function mulliganAll() {
-    turn = 1;
-    mainLibrary = shuffleCards([...mainLibrary, ...mainHand], random);
-    mainHand = [];
-    drawFrom(mainLibrary, mainHand, startMainCount);
-    if (resourceDrawn.length > startResourceCount) {
-      const excess = resourceDrawn.splice(startResourceCount);
-      resourceLibrary = shuffleCards([...resourceLibrary, ...excess], random);
-    }
-    mulligans += 1;
-    return getState();
+    return mulliganSelected(mainHand.map(card => card.instanceId));
   }
 
   function mulliganSelected(instanceIds = []) {
+    if (!canMulligan()) return getState();
     const selected = new Set(instanceIds);
     const kept = [];
     const returned = [];
@@ -163,8 +151,7 @@ export function createHandSession({
     return {
       turn,
       mulligans,
-      mainStart: startMainCount,
-      resourceStart: startResourceCount,
+      canMulligan: canMulligan(),
       mainTotal: baseMain.length,
       resourceTotal: baseResource.length,
       mainRemaining: mainLibrary.length,
@@ -178,7 +165,7 @@ export function createHandSession({
     const base = section === 'resource' ? baseResource : baseMain;
     const drawn = section === 'resource' ? resourceDrawn : mainHand;
     const library = section === 'resource' ? resourceLibrary : mainLibrary;
-    const startDraws = section === 'resource' ? startResourceCount : startMainCount;
+    const startDraws = section === 'resource' ? RESOURCE_START : MAIN_START;
 
     const totalDeck = base.length;
     const remainingDeck = library.length;
