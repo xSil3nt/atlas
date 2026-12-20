@@ -198,7 +198,7 @@ export async function mountSharedDeck(root, {
         className: 'atlas-ghost',
         text: 'Test hand',
         onClick: () => openHandTester({
-          title: shared.name || 'Shared deck',
+          backs: deckCatalog?.backs,
           main: mainMap,
           resource: resMap,
           cardMeta,

@@ -41,6 +41,7 @@ function updatedMs(value) {
 }
 
 export function mountDeckLibrary({
+  backs,
   getWorkingDeck,
   applyWorkingDeck,
   artworkByPath,
@@ -1363,7 +1364,7 @@ export function mountDeckLibrary({
     const value = currentSelectedValue();
     if (!value) return;
     openHandTester({
-      title: value.name || 'Untitled deck',
+      backs,
       main: value.contents?.main || {},
       resource: value.contents?.resource || {},
       cardMeta,

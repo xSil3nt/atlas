@@ -2171,6 +2171,7 @@ document.addEventListener("DOMContentLoaded", () => {
     cardsByPath = new Map(cards.map(card => [identity(card), card]));
     const artworkByPath = new Map(cards.map(card => [identity(card), card.url]));
     deckLibrary = mountDeckLibrary({
+      backs: catalog.backs,
       getWorkingDeck, applyWorkingDeck, artworkByPath, cardsByPath,
       exportDeckSheet: (section, deck) => exportEventDeckSheet(catalog, section, deck, 'deck'),
       buildShareUrl,
@@ -2229,9 +2230,8 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("test-hand-btn")?.addEventListener("click", () => {
     const { main, resource } = snapshot();
     if (!Object.keys(main).length && !Object.keys(resource).length) return;
-    const active = deckLibrary?.getActiveShareInfo?.();
     openHandTester({
-      title: active?.deck?.name || (tournamentContext?.title ? `${tournamentContext.title} draft` : ""),
+      backs: allCards?.backs,
       main,
       resource,
       cardMeta: path => cardsByPath.get(path) || null,
