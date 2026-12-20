@@ -123,9 +123,6 @@ export function mountEventDashboard(root, {
   const titleBlock = el('div');
   titleBlock.append(el('h2', 'Tournaments'));
   const toolbar = el('div', null, 'event-dashboard__toolbar');
-  const refreshBtn = el('button', 'Refresh', 'atlas-ghost');
-  refreshBtn.type = 'button';
-  toolbar.append(refreshBtn);
   header.append(titleBlock, toolbar);
 
   const message = el('p', '', 'event-dashboard__message');
@@ -1412,12 +1409,6 @@ export function mountEventDashboard(root, {
       schedulePoll(15000);
     }, delay);
   }
-
-  refreshBtn.addEventListener('click', async () => {
-    await waitForSeedSave();
-    await loadEvents();
-    await loadDetail(true);
-  });
 
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && selectedId) {
