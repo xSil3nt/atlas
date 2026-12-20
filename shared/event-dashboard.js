@@ -824,7 +824,6 @@ export function mountEventDashboard(root, {
       const row = el('div', null, 'event-bracket-slot');
       if (!playerId) {
         row.classList.add('is-empty');
-        row.append(el('span', match.status === 'bye' ? 'BYE' : 'TBD', 'event-bracket-slot__name'));
         return row;
       }
       const player = playerById.get(playerId);
@@ -856,7 +855,6 @@ export function mountEventDashboard(root, {
 
       const picksCount = Number(Boolean(match.p1Pick)) + Number(Boolean(match.p2Pick));
       if (match.status === 'disputed') top.append(pill('Disputed', 'danger'));
-      else if (match.status === 'bye') top.append(pill('Bye', 'muted'));
       else if (match.status === 'ready' && picksCount === 1) top.append(pill('1 pick', 'warning'));
 
       const canAdminResolve = admin && event.status !== 'open' && match.player1Id && match.player2Id;
