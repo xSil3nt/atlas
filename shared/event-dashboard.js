@@ -914,6 +914,7 @@ export function mountEventDashboard(root, {
     phase.classList.add('event-dashboard__phase');
     phase.dataset.state = event.status;
     topPills.append(phase, pill(event.mode === 'pack' ? `${modeLabel(event.mode)} · ${event.packCount} packs` : modeLabel(event.mode), 'muted'));
+    topPills.append(pill(event.status === 'completed' || event.publicDecks ? 'Public' : 'Private', 'muted'));
     if (event.status === 'open' && event.signupsClosed) topPills.append(pill('Signups closed', 'warning'));
 
     const heading = el('h3', event.title);
@@ -1118,18 +1119,19 @@ export function mountEventDashboard(root, {
           );
         }, players.length < 2);
 
-        const toggleSignups = makeButton(
-          event.signupsClosed ? 'Reopen signups' : 'Close signups',
-          async () => {
-            await waitForSeedSave();
-            await mutate(`/api/events/${encodeURIComponent(event.id)}`, {
-              method: 'PATCH',
-              body: { signupsClosed: !event.signupsClosed },
-            });
-          },
-        );
+        const toggleSetting = (label, key) => makeButton(label, async () => {
+          await waitForSeedSave();
+          await mutate(`/api/events/${encodeURIComponent(event.id)}`, {
+            method: 'PATCH',
+            body: { [key]: !event[key] },
+          });
+        });
 
-        hostControls.append(startBtn, shuffleBtn, toggleSignups);
+        hostControls.append(startBtn, shuffleBtn,
+          toggleSetting(event.signupsClosed ? 'Reopen signups' : 'Close signups', 'signupsClosed'));
+        if (data.isCreator) {
+          hostControls.append(toggleSetting(event.publicDecks ? 'Make decks private' : 'Make decks public', 'publicDecks'));
+        }
       }
 
       const deleteBtn = makeButton('Delete tournament', async () => {
@@ -1274,7 +1276,6 @@ export function mountEventDashboard(root, {
     const titleInput = document.createElement('input');
     titleInput.required = true;
     titleInput.maxLength = 80;
-    titleInput.placeholder = 'Weekend Limited';
     titleInput.setAttribute('aria-label', 'Title');
     const titleField = el('label', 'Title');
     titleField.append(titleInput);
@@ -1302,6 +1303,11 @@ export function mountEventDashboard(root, {
       packsField.hidden = modeSelect.value !== 'pack';
     });
 
+    const visibility = document.createElement('select');
+    visibility.append(new Option('Private', 'private'), new Option('Public', 'public'));
+    const visibilityField = el('label', 'Deck visibility');
+    visibilityField.append(visibility);
+
     const closeInput = document.createElement('input');
     closeInput.type = 'datetime-local';
     closeInput.setAttribute('aria-label', 'Signups close (optional)');
@@ -1328,7 +1334,7 @@ export function mountEventDashboard(root, {
     submitBtn.type = 'submit';
     actions.append(cancelBtn, submitBtn);
 
-    form.append(titleField, modeField, packsField, closeField, presets, status, actions);
+    form.append(titleField, modeField, packsField, visibilityField, closeField, presets, status, actions);
 
     form.addEventListener('submit', async evt => {
       evt.preventDefault();
@@ -1347,6 +1353,7 @@ export function mountEventDashboard(root, {
         const body = {
           title: titleInput.value.trim(),
           mode: modeSelect.value,
+          publicDecks: visibility.value === 'public',
           ...(modeSelect.value === 'pack' ? { packCount: Number(packsInput.value) } : {}),
           signupClosesAt,
         };

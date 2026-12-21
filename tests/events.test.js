@@ -111,9 +111,9 @@ test('full Constructed tournament lifecycle: create, join, seed, submit decks, s
   // Start tournament
   const started = await (await call(f, `/api/events/${eventId}/start`, 'admin', 'POST')).json();
   assert.equal(started.event.status, 'live');
-  // Now Constructed decks are visible to everyone
+  assert.equal(started.event.publicDecks, false);
   const p3ViewLive = await (await call(f, `/api/events/${eventId}`, 'p3')).json();
-  assert.ok(p3ViewLive.players.find(p => p.userId === ids.p1).deck);
+  assert.equal(p3ViewLive.players.find(p => p.userId === ids.p1).deck, null);
 
   // W1-1: p1 vs p4 -> disagree -> change pick -> agree
   await call(f, `/api/events/${eventId}/matches/W1-1/report`, 'p1', 'POST', { winnerId: ids.p1 });
@@ -134,6 +134,9 @@ test('full Constructed tournament lifecycle: create, join, seed, submit decks, s
   const finished = await (await call(f, `/api/events/${eventId}/matches/GF-1/resolve`, 'admin', 'POST', { winnerId: ids.p1 })).json();
   assert.equal(finished.event.status, 'completed');
   assert.equal(finished.championId, ids.p1);
+  const spectator = await (await call(f, `/api/events/${eventId}`)).json();
+  assert.ok(spectator.players.find(p => p.userId === ids.p1).deck);
+  assert.ok(spectator.players.every(p => Boolean(p.deck) === p.hasDeck));
 
   // Admin edits W1-1 after downstream matches ran -> requires confirmation
   const needsConfirm = await call(f, `/api/events/${eventId}/matches/W1-1/resolve`, 'admin', 'POST', { winnerId: ids.p4 });
@@ -153,10 +156,24 @@ test('full Constructed tournament lifecycle: create, join, seed, submit decks, s
   assert.equal(reopened.matches.find(m => m.matchId === 'W1-2').winnerId, ids.p2); // sibling unaffected
 });
 
+test('creator can publish decks before start', async () => {
+  const f = await fixture();
+  const { event } = await (await call(f, '/api/events', 'admin', 'POST', { title: 'Cup', mode: 'normal' })).json();
+  const path = `/api/events/${event.id}`;
+  await call(f, path + '/join', 'p1', 'POST', { deck: makeLegalDeck('normal') });
+  await call(f, path + '/join', 'p2', 'POST');
+  const updated = await (await call(f, path, 'admin', 'PATCH', { publicDecks: true })).json();
+  assert.equal(updated.event.publicDecks, true);
+  assert.equal(updated.isCreator, true);
+  assert.equal((await (await call(f, path)).json()).players[0].deck, null);
+  await call(f, path + '/start', 'admin', 'POST');
+  assert.ok((await (await call(f, path)).json()).players.find(p => p.userId === ids.p1).deck);
+});
+
 test('Limited tournament: packs unlock on start, deck locks on submit, match reporting gated on both decks', async () => {
   const f = await fixture();
   const created = await (await call(f, '/api/events', 'admin', 'POST', {
-    title: 'Saturday Sealed', mode: 'pack', packCount: 6,
+    title: 'Saturday Sealed', publicDecks: true, mode: 'pack', packCount: 6,
   })).json();
   const eventId = created.event.id;
 

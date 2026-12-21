@@ -4,6 +4,7 @@ CREATE TABLE events (
   mode TEXT NOT NULL CHECK (mode IN ('normal', 'pack', 'anarchy')),
   pack_count INTEGER NOT NULL DEFAULT 6 CHECK (pack_count BETWEEN 1 AND 12),
   status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'live', 'completed')),
+  public_decks INTEGER NOT NULL DEFAULT 0 CHECK (public_decks IN (0, 1)),
   signups_closed INTEGER NOT NULL DEFAULT 0 CHECK (signups_closed IN (0, 1)),
   signup_closes_at INTEGER,
   created_by TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,

@@ -70,6 +70,7 @@ function presentEvent(row, now = Math.floor(Date.now() / 1000)) {
     title: row.title,
     mode: row.mode,
     packCount: row.pack_count,
+    publicDecks: Boolean(row.public_decks),
     status: row.status,
     signupsClosed: isSignupsClosed(row, now),
     manualSignupsClosed: Boolean(row.signups_closed),
@@ -136,15 +137,9 @@ async function buildDetailPayload(env, eventId, user) {
   const isAdmin = user?.role === 'admin';
   const viewerRow = user ? playerRows.find(row => row.user_id === user.id) ?? null : null;
 
-  const canSeeDeck = playerRow => {
-    if (!playerRow.deck) return false;
-    if (eventRow.status === 'completed') return true;
-    if (eventRow.status === 'open') return isAdmin || viewerRow?.user_id === playerRow.user_id;
-    // status === 'live'
-    if (eventRow.mode !== 'pack') return true;
-    if (isAdmin || viewerRow?.user_id === playerRow.user_id) return true;
-    return !viewerRow || viewerRow.deck_submitted_at != null;
-  };
+  const buildingLimitedDeck = eventRow.mode === 'pack' && viewerRow && viewerRow.deck_submitted_at == null;
+  const showDecks = isAdmin || eventRow.status === 'completed' ||
+    (eventRow.status === 'live' && eventRow.public_decks && !buildingLimitedDeck);
 
   const players = playerRows.map(row => ({
     userId: row.user_id,
@@ -153,7 +148,7 @@ async function buildDetailPayload(env, eventId, user) {
     hasDeck: Boolean(row.deck),
     deckSubmittedAt: row.deck_submitted_at,
     ...(eventRow.mode === 'pack' ? { packsOpened: row.packs_opened } : {}),
-    deck: canSeeDeck(row) ? JSON.parse(row.deck) : null,
+    deck: row.deck && (showDecks || row === viewerRow) ? JSON.parse(row.deck) : null,
   }));
 
   let me = null;
@@ -186,6 +181,7 @@ async function buildDetailPayload(env, eventId, user) {
   }
 
   return {
+    isCreator: user?.id === eventRow.created_by,
     event: presentEvent({ ...eventRow, player_count: playerRows.length }, clock),
     players,
     me,
@@ -291,8 +287,8 @@ async function createEvent(request, env) {
   }
   const signupClosesAt = parseSignupClosesAt(body.signupClosesAt, { requireFuture: true });
   const id = randomToken();
-  await env.DB.prepare(`INSERT INTO events(id, title, mode, pack_count, signup_closes_at, created_by)
-    VALUES (?, ?, ?, ?, ?, ?)`).bind(id, title, mode, packCount, signupClosesAt, admin.id).run();
+  await env.DB.prepare(`INSERT INTO events(id, title, mode, pack_count, signup_closes_at, created_by, public_decks)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`).bind(id, title, mode, packCount, signupClosesAt, admin.id, Number(body.publicDecks === true)).run();
   const detail = await buildDetailPayload(env, id, admin);
   return json(detail, 201);
 }
@@ -375,6 +371,12 @@ async function updateEvent(request, env, eventId) {
   const eventRow = await getEventRow(env, eventId);
   if (!eventRow) throw new HttpError(404, 'Tournament not found.');
   if (eventRow.status !== 'open') throw new HttpError(409, 'Tournament setup can only be edited before starting.');
+
+  if (typeof body.publicDecks === 'boolean') {
+    if (admin.id !== eventRow.created_by) throw new HttpError(403, 'Only the creator can change deck visibility.');
+    await env.DB.prepare("UPDATE events SET public_decks = ?, updated_at = unixepoch() WHERE id = ? AND status = 'open'")
+      .bind(Number(body.publicDecks), eventId).run();
+  }
 
   if (typeof body.signupsClosed === 'boolean') {
     if (body.signupsClosed) {
