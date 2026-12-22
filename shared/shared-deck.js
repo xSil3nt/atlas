@@ -2,7 +2,7 @@ import { RESOURCES } from './catalog.js';
 import { identity } from './inventory.js';
 import { MODE_DETAILS, modeLabel } from './modes.js';
 import { bindCardPreview, renderDeckBreakdown, renderDeckSections } from './deck-view.js';
-import { copyText, el, flashCopied } from './dom.js';
+import { copyText, el, flashCopied, renderTextWithTokens } from './dom.js';
 import { openHandTester } from './hand-tester.js';
 
 function entries(section) {
@@ -212,7 +212,9 @@ export async function mountSharedDeck(root, {
     const children = [hero];
     const descText = (shared.description || '').trim();
     if (descText) {
-      children.push(el('p', { className: 'shared-deck__desc', text: descText }));
+      const description = el('p', { className: 'shared-deck__desc' });
+      renderTextWithTokens(description, descText);
+      children.push(description);
     }
 
     const sections = el('div', { className: 'deck-view__sections' });

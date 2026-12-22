@@ -417,6 +417,11 @@
   transition: background var(--transition), border-color var(--transition);
 }
 
+.deck-library__desc .rtoken {
+  height: 1.15em;
+  vertical-align: -0.18em;
+}
+
 .deck-library__desc.is-editable:hover {
   background: rgba(255, 255, 255, 0.045);
 }

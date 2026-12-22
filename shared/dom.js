@@ -42,6 +42,19 @@ export function tokenIcon(resource, className = 'rtoken') {
   });
 }
 
+export function renderTextWithTokens(target, text) {
+  const value = String(text ?? '');
+  const pattern = /<(blood|heart|brain|soul|eye)>/g;
+  let previous = 0;
+  target.replaceChildren();
+  for (const match of value.matchAll(pattern)) {
+    target.append(document.createTextNode(value.slice(previous, match.index)));
+    target.append(tokenIcon(match[1][0].toUpperCase() + match[1].slice(1)));
+    previous = match.index + match[0].length;
+  }
+  target.append(document.createTextNode(value.slice(previous)));
+}
+
 export async function copyText(text) {
   if (navigator.clipboard?.writeText) {
     try {

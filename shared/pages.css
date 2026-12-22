@@ -737,6 +737,11 @@ body > header:has(#atlas-menu[open]) { z-index: 95; }
   overflow-wrap: anywhere;
 }
 
+.shared-deck__desc .rtoken {
+  height: 1.15em;
+  vertical-align: -0.18em;
+}
+
 .deck-view__breakdown {
   display: flex;
   flex-wrap: wrap;

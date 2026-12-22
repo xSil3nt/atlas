@@ -11,6 +11,7 @@ import {
   flashCopied,
   makeOperationKey,
   modeLabel,
+  renderTextWithTokens,
   resetCopied,
   totalCards,
 } from './dom.js';
@@ -520,7 +521,7 @@ export function mountDeckLibrary({
     const trimmedDesc = (value.description || '').trim();
     descView.hidden = isConflict && !trimmedDesc;
     descWrap.hidden = isConflict && !trimmedDesc;
-    descView.textContent = trimmedDesc || 'Add a description…';
+    renderTextWithTokens(descView, trimmedDesc || 'Add a description…');
     descView.classList.toggle('is-placeholder', !trimmedDesc);
     descView.classList.toggle('is-editable', !isConflict);
     if (isConflict) {
