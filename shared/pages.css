@@ -215,6 +215,11 @@ body > header:has(#atlas-menu[open]) { z-index: 95; }
   margin-inline: auto;
 }
 
+/* Give multi-column workspaces more room without stretching reading pages. */
+.atlas-panel:is(.card-editor, .deck-library, .event-dashboard) {
+  width: min(100%, 88rem);
+}
+
 .atlas-panel h1,
 .atlas-panel h2,
 .atlas-panel h3,
