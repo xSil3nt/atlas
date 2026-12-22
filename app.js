@@ -13,7 +13,6 @@ import { MAIN_GROUPS, MAX_ATLAS_UPLOAD_BYTES, RESOURCES } from "./shared/catalog
 import { copyText, modeLabel } from './shared/dom.js';
 import { mountDeckLibrary } from './shared/deck-library.js';
 import { openDeckAnalytics } from './shared/deck-analytics.js';
-import { openHandTester } from './shared/hand-tester.js';
 import { accountReady, accountRequest, atlasAccount, setSignoutHandler } from './shared/account-menu.js';
 import { confirmDialog } from './shared/ui-dialogs.js';
 const ATLAS_COLS = 10;
@@ -1044,8 +1043,6 @@ function renderSidebar({persist = true} = {}) {
     emptyDeck && !(mode === 'pack' && Object.keys(inventory).length);
   const shareBtn = document.getElementById('share-btn');
   if (shareBtn) shareBtn.disabled = emptyDeck;
-  const testHandBtn = document.getElementById('test-hand-btn');
-  if (testHandBtn) testHandBtn.disabled = emptyDeck;
   const clearBtn = document.getElementById('clear-btn');
   if (clearBtn) {
     clearBtn.disabled = isResourceTab()
@@ -2230,19 +2227,9 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("share-btn").addEventListener("click", copyDeckLink);
   document.getElementById("analytics-btn")?.addEventListener("click", () => {
     const { main, resource } = snapshot();
-    openDeckAnalytics({ main, resource, cardMeta: path => cardsByPath.get(path) || null,
-      attachPreview: attachPreviewListeners, openCardPreview: showMobilePreview });
-  });
-  document.getElementById("test-hand-btn")?.addEventListener("click", () => {
-    const { main, resource } = snapshot();
-    if (!Object.keys(main).length && !Object.keys(resource).length) return;
-    openHandTester({
-      backs: allCards?.backs,
-      main,
-      resource,
+    openDeckAnalytics({ main, resource, backs: allCards?.backs,
       cardMeta: path => cardsByPath.get(path) || null,
-      attachPreview: attachPreviewListeners,
-    });
+      attachPreview: attachPreviewListeners, openCardPreview: showMobilePreview });
   });
   document.getElementById("copy-opened-pool").addEventListener("click", copyOpenedPool);
   document.getElementById("export-btn").addEventListener("click", exportAtlas);

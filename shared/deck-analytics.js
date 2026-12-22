@@ -1,5 +1,6 @@
 import './deck-analytics.css';
-import { el, tokenIcon } from './dom.js';
+import { openHandTester } from './hand-tester.js';
+import { el, tokenIcon, totalCards } from './dom.js';
 import { bindCardPreview, renderDeckSections } from './deck-view.js';
 import { ANALYTICS_COLORS, deckAnalytics, identityBackground } from './deck-analytics-model.js';
 
@@ -34,6 +35,7 @@ export function renderDeckAnalytics(container, options) {
   const details = el('div', { className: 'analytics-bin-details', hidden: true });
   let pinned = false;
   const demand = section();
+  demand.classList.add('analytics-demand');
   const chart = section(el('div', { className: 'analytics-head' }, [heading('Cards Breakdown'), filters]), legend, bars, details);
   chart.classList.add('analytics-chart');
   chart.addEventListener('mouseleave', () => { if (!pinned) details.hidden = true; });
@@ -81,13 +83,18 @@ export function renderDeckAnalytics(container, options) {
       ])));
   }
   renderChart();
-  const hand = section(heading('Opening hand'), el('div', { className: 'analytics-odds' }, ['1+ Creation', '1+ Scheme', '1+ card costing 2 or less', '2+ cards costing 4 or more'].map((label, i) =>
+  const handAction = options.canTestHand !== false ? el('button', {
+    type: 'button', className: 'analytics-test-hand', text: 'Test hand',
+    disabled: !model.total && !totalCards(options.resource),
+    onClick: () => openHandTester(options),
+  }) : null;
+  const hand = section(el('div', { className: 'analytics-hand-head' }, [heading('Opening hand'), handAction]), el('div', { className: 'analytics-odds' }, ['1+ Creation', '1+ Scheme', '1+ card costing 2 or less', '2+ cards costing 4 or more'].map((label, i) =>
     el('div', { className: 'analytics-meter' }, [
       el('div', { className: 'analytics-meter-label' }, [label, el('b', { text: pct(model.odds[i]) })]),
       track(width(model.odds[i], '#818cf8')),
     ]))));
   hand.classList.add('analytics-hand');
-  container.replaceChildren(stats, el('div', { className: 'analytics-grid' }, [chart, demand, hand]));
+  container.replaceChildren(stats, el('div', { className: 'analytics-grid' }, [hand, chart, demand]));
 }
 
 export function openDeckAnalytics(options) {

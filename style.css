@@ -1284,7 +1284,7 @@ header h1 {
   display: none !important;
 }
 
-.sidebar-btn-row--secondary > :is(#share-btn, #analytics-btn, #test-hand-btn, #atlas-download):hover:not(:disabled) {
+.sidebar-btn-row--secondary > :is(#share-btn, #analytics-btn, #atlas-download):hover:not(:disabled) {
   border-color: var(--accent);
   color: var(--accent-hover);
   background: var(--accent-dim);

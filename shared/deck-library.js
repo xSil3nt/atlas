@@ -15,7 +15,6 @@ import {
   totalCards,
 } from './dom.js';
 import { clearAccountDeckCache, createLocalDeck, importKey, readAccountDeckState, readLocalDecks, safeLocalStorage, stableDeckContents, writeAccountDeckState, writeLocalDecks } from './local-decks.js';
-import { openHandTester } from './hand-tester.js';
 import { confirmDialog } from './ui-dialogs.js';
 
 const copy = value => JSON.parse(JSON.stringify(value));
@@ -107,12 +106,11 @@ export function mountDeckLibrary({
 
   const openButton = h('button', { type: 'button', className: 'atlas-primary', text: 'Open in builder' });
   const copyLinkButton = h('button', { type: 'button', className: 'atlas-ghost', text: 'Copy link' });
-  const testHandMenuBtn = h('button', { type: 'button', role: 'menuitem', text: 'Test hand' });
   const duplicateMenuBtn = h('button', { type: 'button', role: 'menuitem', text: 'Duplicate' });
   const versionsMenuBtn = h('button', { type: 'button', role: 'menuitem', text: 'Version history' });
   const deleteMenuBtn = h('button', { type: 'button', role: 'menuitem', className: 'deck-library__more-danger', text: 'Delete' });
   const moreMenuList = h('div', { className: 'deck-library__more-menu', role: 'menu' }, [
-    testHandMenuBtn, duplicateMenuBtn, versionsMenuBtn, h('hr'), deleteMenuBtn,
+    duplicateMenuBtn, versionsMenuBtn, h('hr'), deleteMenuBtn,
   ]);
   const moreSummary = h('summary', { className: 'atlas-ghost', text: '⋯', 'aria-label': 'More actions' });
   const moreMenu = h('details', { className: 'deck-library__more' }, [moreSummary, moreMenuList]);
@@ -511,7 +509,7 @@ export function mountDeckLibrary({
     breakdownStrip.replaceChildren();
     if (value.mode === 'pack') breakdownStrip.append(h('span', { text: `${value.packsOpened || 0}/6 packs` }));
     breakdownStrip.hidden = !breakdownStrip.childElementCount;
-    renderDeckAnalytics(analytics, { main, cardMeta, attachPreview, openCardPreview });
+    renderDeckAnalytics(analytics, { main, resource, backs, cardMeta, attachPreview, openCardPreview, canTestHand: !isConflict });
 
     conflictCard.hidden = !isConflict;
     if (isConflict) {
@@ -539,7 +537,6 @@ export function mountDeckLibrary({
     copyLinkButton.hidden = !currentShareUrl;
 
     moreMenu.hidden = isConflict;
-    testHandMenuBtn.hidden = !mainCount && !resourceCount;
     versionsMenuBtn.hidden = !isCloud;
 
     if (isCloud && !isPending && (value.previewRevision !== value.revision || value.previewFormat !== DECK_PREVIEW_FORMAT)) {
@@ -1369,18 +1366,6 @@ export function mountDeckLibrary({
   });
 
   coverButton.addEventListener('click', () => { moreMenu.open = false; openCoverDialog(); });
-  testHandMenuBtn.addEventListener('click', () => {
-    moreMenu.open = false;
-    const value = currentSelectedValue();
-    if (!value) return;
-    openHandTester({
-      backs,
-      main: value.contents?.main || {},
-      resource: value.contents?.resource || {},
-      cardMeta,
-      attachPreview,
-    });
-  });
   duplicateMenuBtn.addEventListener('click', () => { moreMenu.open = false; duplicateSelected(); });
   versionsMenuBtn.addEventListener('click', () => { moreMenu.open = false; openVersionsDialog(); });
   deleteMenuBtn.addEventListener('click', () => { moreMenu.open = false; deleteSelected(); });
