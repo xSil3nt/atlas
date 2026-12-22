@@ -1,5 +1,6 @@
+import { totalCardCost } from './card-search.js';
 import { RESOURCES } from './catalog.js';
-import { copyText, el, fallbackCardName, flashCopied, totalCards } from './dom.js';
+import { copyText, el, fallbackCardName, flashCopied, totalCards, tokenIcon } from './dom.js';
 
 export function bindCardPreview(node, card, { attachPreview, openCardPreview } = {}) {
   if (!card) return;
@@ -63,11 +64,14 @@ export function renderDeckSections(container, {
   attachPreview,
   openCardPreview,
   sectionHeadingTag = 'h3',
+  analytics = false,
 }) {
   container.replaceChildren();
   const labelFor = path => cardMeta(path)?.name || fallbackCardName(path);
 
-  for (const [sectionKey, label, contents] of [['main', 'Main deck', main], ['resource', 'Resource deck', resource]]) {
+  const sections = [['main', 'Main deck', main], ['resource', 'Resource deck', resource]];
+  if (analytics) sections.reverse();
+  for (const [sectionKey, label, contents] of sections) {
     const entries = Object.entries(contents || {})
       .filter(([, count]) => Number(count) > 0)
       .sort(([a], [b]) => labelFor(a).localeCompare(labelFor(b)));
@@ -138,8 +142,23 @@ export function renderDeckSections(container, {
       continue;
     }
 
-    const list = el('ul');
+    let list = el('ul');
+    if (!analytics || sectionKey !== 'main') section.append(list);
+    const group = path => cardMeta(path)?.type?.startsWith('Creation') ? 'Creations' : cardMeta(path)?.type === 'Scheme' ? 'Schemes' : 'Other';
+    const groups = ['Creations', 'Schemes', 'Other'];
+    const grouped = analytics && sectionKey === 'main';
+    if (grouped) entries.sort(([a], [b]) => groups.indexOf(group(a)) - groups.indexOf(group(b)) || totalCardCost(cardMeta(a)) - totalCardCost(cardMeta(b)));
+    if (grouped) section.classList.add('analytics-main-list');
+    else if (analytics) section.classList.add('analytics-resource-list');
+    let previousGroup;
     for (const [path, count] of entries) {
+      if (grouped && group(path) !== previousGroup) {
+        previousGroup = group(path);
+        const copies = entries.filter(([key]) => group(key) === previousGroup).reduce((sum, [, n]) => sum + Number(n), 0);
+        section.append(el('h5', { className: 'analytics-group-title', text: `${previousGroup} · ${copies}` }));
+        list = el('ul');
+        section.append(list);
+      }
       const card = cardMeta(path);
       const name = card?.name || fallbackCardName(path);
       const row = el('li', { className: 'deck-view__card-row' });
@@ -150,7 +169,11 @@ export function renderDeckSections(container, {
       const info = el('div', { className: 'deck-view__card-info' }, [
         el('span', { className: 'deck-view__card-name', text: name }),
       ]);
-      if (card?.group || card?.type) {
+      if (analytics && card) {
+        info.append(el('span', { className: 'deck-view__card-meta', text: sectionKey === 'resource' ?
+          `${count} ${Number(count) === 1 ? 'copy' : 'copies'}` :
+          card.type?.startsWith('Creation') && card.might != null && card.vigor != null ? `${card.might}/${card.vigor}` : card.type }));
+      } else if (card?.group || card?.type) {
         const meta = el('span', { className: 'deck-view__card-meta' });
         if (RESOURCES.includes(card.group)) {
           meta.append(el('img', { src: `/tokens/${card.group.toLowerCase()}.png`, alt: '' }));
@@ -162,11 +185,17 @@ export function renderDeckSections(container, {
         ));
         info.append(meta);
       }
-      row.append(info, el('strong', { className: 'deck-view__card-count', text: `×${count}` }));
+      row.append(info);
+      if (analytics && card) {
+        const organs = sectionKey === 'resource' ? [...new Set(card.resources || [])] :
+          RESOURCES.flatMap(organ => Array.from({ length: Number(card.cost?.[organ]) || 0 }, () => organ));
+        row.append(el('span', { className: 'analytics-card-icons' }, organs.map(organ => tokenIcon(organ))));
+      }
+      if (analytics && sectionKey === 'resource') row.append(el('strong', { text: `${(Number(count) / sectionTotal * 100).toFixed(1).replace(/\.0$/, '')}%` }));
+      else row.append(el('strong', { className: 'deck-view__card-count', text: `×${count}` }));
       bindCardPreview(row, card || (thumbSrc ? { name, url: thumbSrc } : null), { attachPreview, openCardPreview });
       list.append(row);
     }
-    section.append(list);
     container.append(section);
   }
 }

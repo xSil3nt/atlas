@@ -12,6 +12,7 @@ import { deckSizes, deckCopyLimit } from './shared/deck-rules.js';
 import { MAIN_GROUPS, MAX_ATLAS_UPLOAD_BYTES, RESOURCES } from "./shared/catalog.js";
 import { copyText, modeLabel } from './shared/dom.js';
 import { mountDeckLibrary } from './shared/deck-library.js';
+import { openDeckAnalytics } from './shared/deck-analytics.js';
 import { openHandTester } from './shared/hand-tester.js';
 import { accountReady, accountRequest, atlasAccount, setSignoutHandler } from './shared/account-menu.js';
 import { confirmDialog } from './shared/ui-dialogs.js';
@@ -2227,6 +2228,11 @@ document.addEventListener("DOMContentLoaded", () => {
   document.querySelectorAll('.starter-deck-option').forEach(button => button.addEventListener('click', () => loadStarterDeck(button.dataset.deck)));
 
   document.getElementById("share-btn").addEventListener("click", copyDeckLink);
+  document.getElementById("analytics-btn")?.addEventListener("click", () => {
+    const { main, resource } = snapshot();
+    openDeckAnalytics({ main, resource, cardMeta: path => cardsByPath.get(path) || null,
+      attachPreview: attachPreviewListeners, openCardPreview: showMobilePreview });
+  });
   document.getElementById("test-hand-btn")?.addEventListener("click", () => {
     const { main, resource } = snapshot();
     if (!Object.keys(main).length && !Object.keys(resource).length) return;

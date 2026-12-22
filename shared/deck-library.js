@@ -1,7 +1,9 @@
 import './deck-library.css';
 import { accountRequest, atlasAccount } from './account-menu.js';
 import { RESOURCES } from './catalog.js';
-import { renderDeckBreakdown, renderDeckSections } from './deck-view.js';
+import { DECK_PREVIEW_FORMAT } from './deck-analytics-model.js';
+import { renderDeckAnalytics } from './deck-analytics.js';
+import { renderDeckSections } from './deck-view.js';
 import {
   copyText,
   el as h,
@@ -138,9 +140,10 @@ export function mountDeckLibrary({
   const descEditor = h('div', { className: 'deck-library__desc-editor', hidden: '' }, [descInput, descActions]);
   const descWrap = h('div', { className: 'deck-library__desc-wrap' }, [descView, descEditor]);
 
+  const analytics = h('div', { className: 'deck-analytics' });
   const cardsPreview = h('div', { className: 'deck-view__sections' });
 
-  editor.append(deckHero, conflictCard, descWrap, cardsPreview);
+  editor.append(deckHero, conflictCard, descWrap, analytics, cardsPreview);
 
   const emptySelection = h('div', { className: 'deck-library__empty-selection' }, [
     h('strong', { text: 'Select a deck' }),
@@ -227,7 +230,7 @@ export function mountDeckLibrary({
     if (!activeAccountId || !deck?.id || !deck?.revision || typeof document === 'undefined') {
       return Promise.resolve(null);
     }
-    if (!force && deck.previewRevision === deck.revision) {
+    if (!force && deck.previewRevision === deck.revision && deck.previewFormat === DECK_PREVIEW_FORMAT) {
       return Promise.resolve(null);
     }
     const mainTotal = totalCards(deck.contents?.main);
@@ -252,12 +255,14 @@ export function mountDeckLibrary({
           headers: {
             'Content-Type': payload.contentType,
             'X-Atlas-Deck-Revision': String(deck.revision),
+            'X-Atlas-Preview-Format': String(DECK_PREVIEW_FORMAT),
             'X-Atlas-Theme-Color': payload.themeColor,
           },
         });
         const target = cloudDecks.find(item => item.id === deck.id);
         if (target && Number(result?.previewRevision) >= Number(target.previewRevision || 0)) {
           target.previewRevision = result.previewRevision;
+          target.previewFormat = result.previewFormat;
           persistAccount();
         }
         return result;
@@ -503,7 +508,10 @@ export function mountDeckLibrary({
     if (artUrl) editorArt.src = artUrl;
     else editorArt.removeAttribute('src');
 
-    renderDeckBreakdown(breakdownStrip, main, cardMeta, { packsOpened: value.packsOpened, mode: value.mode });
+    breakdownStrip.replaceChildren();
+    if (value.mode === 'pack') breakdownStrip.append(h('span', { text: `${value.packsOpened || 0}/6 packs` }));
+    breakdownStrip.hidden = !breakdownStrip.childElementCount;
+    renderDeckAnalytics(analytics, { main, cardMeta, attachPreview, openCardPreview });
 
     conflictCard.hidden = !isConflict;
     if (isConflict) {
@@ -534,11 +542,12 @@ export function mountDeckLibrary({
     testHandMenuBtn.hidden = !mainCount && !resourceCount;
     versionsMenuBtn.hidden = !isCloud;
 
-    if (isCloud && !isPending && value.previewRevision !== value.revision) {
+    if (isCloud && !isPending && (value.previewRevision !== value.revision || value.previewFormat !== DECK_PREVIEW_FORMAT)) {
       ensureDeckPreview(value);
     }
 
     renderDeckSections(cardsPreview, {
+      analytics: true,
       main,
       resource,
       cardMeta,
@@ -552,6 +561,7 @@ export function mountDeckLibrary({
       openCardPreview,
       sectionHeadingTag: 'h4',
     });
+    analytics.querySelector('.analytics-grid').append(cardsPreview.firstElementChild);
     editor.hidden = false;
     if (!skipRender) render();
   }
@@ -1281,7 +1291,7 @@ export function mountDeckLibrary({
     let copied = false;
     try {
       if (source === 'account') {
-        if (value.previewRevision !== value.revision) {
+        if ((value.previewRevision !== value.revision || value.previewFormat !== DECK_PREVIEW_FORMAT)) {
           copied = await copyText(targetUrl).catch(() => false);
           copyLinkButton.textContent = 'Preparing…';
           await ensureDeckPreview(value);
