@@ -7,6 +7,36 @@ import { createMemoryD1 } from './d1-helper.js';
 
 const origin = 'http://127.0.0.1:8787';
 
+test('identical sheets reuse hosted uploads, including concurrent requests, and replace missing images', async () => {
+  const { DB } = createMemoryD1(['0010_atlas_uploads.sql']);
+  const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 42]);
+  const request = data => new Request(origin + '/api/atlas-upload', {
+    method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: data,
+  });
+  let uploads = 0;
+  let missing = false;
+  const provider = async (destination, init) => {
+    if (init.method === 'POST') {
+      uploads++;
+      await new Promise(resolve => setTimeout(resolve, 30));
+      missing = false;
+      const url = `https://i.ibb.co/sheet${uploads}/atlas.png`;
+      return Response.json({ success: true, status: 200, data: { url } });
+    }
+    return missing ? new Response(null, { status: 404 }) : new Response(bytes, { headers: { 'Content-Type': 'image/png' } });
+  };
+  const env = { DB, IMGBB_KEY: 'fixture' };
+  const results = await Promise.all([uploadAtlas(request(bytes), env, provider), uploadAtlas(request(bytes), env, provider)]);
+  assert.deepEqual(await results[0].json(), await results[1].json());
+  assert.equal(uploads, 1);
+  await uploadAtlas(request(new Uint8Array([...bytes, 7])), env, provider);
+  assert.equal(uploads, 2);
+  missing = true;
+  const replaced = await (await uploadAtlas(request(bytes), env, provider)).json();
+  assert.equal(uploads, 3);
+  assert.equal(replaced.url, 'https://i.ibb.co/sheet3/atlas.png');
+});
+
 test('legacy routes, share links, and event routes use the Atlas entry while retired APIs return JSON 404', async () => {
   const env = { APP_ORIGIN: origin, ASSETS: { fetch: request => new Response(new URL(request.url).pathname) } };
   for (const path of ['/packs?mode=normal', '/packs/index.html', '/anarchy', '/anarchy.html', '/share?mode=normal&name=My+Deck', '/events', `/events/${'a'.repeat(64)}`]) {

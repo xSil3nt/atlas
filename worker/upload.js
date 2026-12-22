@@ -94,6 +94,44 @@ async function uploadToImgbb(bytes, extension, mime, key, fetchImage) {
   return url.href;
 }
 
+async function cachedUpload(db, bytes, extension, mime, key, fetchImage) {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  const hash = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+  const lease = crypto.randomUUID();
+  const deadline = Date.now() + 35000;
+  while (Date.now() < deadline) {
+    const row = await db.prepare('SELECT url FROM atlas_uploads WHERE hash = ?').bind(hash).first();
+    if (row?.url) {
+      try {
+        const url = new URL(row.url);
+        if (url.protocol !== 'https:' || !imgbbHosts.has(url.host) || url.username || url.password) throw new Error('Unexpected image host');
+        await verifyHostedImage(url, AbortSignal.timeout(5000), fetchImage);
+        return url.href;
+      } catch {
+        await db.prepare('DELETE FROM atlas_uploads WHERE hash = ? AND url = ?').bind(hash, row.url).run();
+        continue;
+      }
+    }
+    const acquired = await db.prepare(`INSERT INTO atlas_uploads(hash, lease, lease_until) VALUES (?, ?, unixepoch() + 40)
+      ON CONFLICT(hash) DO UPDATE SET lease = excluded.lease, lease_until = excluded.lease_until
+      WHERE atlas_uploads.url IS NULL AND atlas_uploads.lease_until < unixepoch()
+      RETURNING lease`).bind(hash, lease).first();
+    if (acquired) {
+      try {
+        const url = await uploadToImgbb(bytes, extension, mime, key, fetchImage);
+        await db.prepare('UPDATE atlas_uploads SET url = ?, lease = NULL, lease_until = 0 WHERE hash = ? AND lease = ?')
+          .bind(url, hash, lease).run();
+        return url;
+      } catch (error) {
+        await db.prepare('DELETE FROM atlas_uploads WHERE hash = ? AND lease = ?').bind(hash, lease).run();
+        throw error;
+      }
+    }
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  throw new Error('Another upload is still in progress');
+}
+
 export async function uploadAtlas(request, env, fetchImage = fetch) {
   if (request.method !== 'POST') throw new HttpError(405, 'Use POST to upload an atlas.', { Allow: 'POST' });
   if (request.headers.get('Content-Type') !== 'application/octet-stream') {
@@ -111,7 +149,10 @@ export async function uploadAtlas(request, env, fetchImage = fetch) {
   if (!format) throw new HttpError(415, 'Upload a PNG or JPEG atlas.');
   const [extension, mime] = format;
   try {
-    return json({ url: await uploadToImgbb(bytes, extension, mime, imgbbKey, fetchImage) });
+    const url = env.DB
+      ? await cachedUpload(env.DB, bytes, extension, mime, imgbbKey, fetchImage)
+      : await uploadToImgbb(bytes, extension, mime, imgbbKey, fetchImage);
+    return json({ url });
   } catch (error) {
     console.warn('ImgBB atlas upload failed:', error?.message || error?.name || 'unknown');
     throw new HttpError(502, unavailable);
