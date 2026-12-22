@@ -49,7 +49,7 @@ npm run dev:worker
 
 ## Cloudflare Deployment
 
-`wrangler.jsonc` targets `https://atlas.shazin.dev`; the former beta hostname redirects to it. `"keep_vars": true` preserves dashboard-managed variables and secrets across deployments.
+`wrangler.jsonc` targets `https://atlas.shazin.dev`. `"keep_vars": true` preserves dashboard-managed variables and secrets across deployments.
 
 1. Ensure Wrangler is authenticated (`npx wrangler login`) with zone, DNS/SSL, and Workers Routes scopes (`zone:read`, `workers_routes:write`, `ssl_certs:write`).
 2. Apply remote D1 migrations to `atlas-prod`:

@@ -42,10 +42,6 @@ function querySectionCount(encoded) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    if (url.hostname === 'atlasv2.shazin.dev') {
-      url.hostname = 'atlas.shazin.dev';
-      return Response.redirect(url.toString(), 308);
-    }
     const path = url.pathname;
     try {
       if (path === '/api' || path.startsWith('/api/')) {

@@ -8,10 +8,6 @@
   "keep_vars": true,
   "routes": [
     {
-      "pattern": "atlasv2.shazin.dev",
-      "custom_domain": true
-    },
-    {
       "pattern": "atlas.shazin.dev",
       "custom_domain": true
     }
@@ -20,7 +16,7 @@
     "directory": "./dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": true
+    "run_worker_first": ["/api", "/api/*", "/og/*", "/share", "/share/*", "/events", "/events/*", "/packs", "/packs/*", "/anarchy", "/anarchy/", "/anarchy.html"]
   },
   "vars": {
     "APP_ORIGIN": "https://atlas.shazin.dev"
