@@ -77,6 +77,7 @@ export function renderDeckSections(container, {
       .sort(([a], [b]) => labelFor(a).localeCompare(labelFor(b)));
     const sectionTotal = entries.reduce((sum, [, count]) => sum + Number(count), 0);
     const section = el('section', { className: 'deck-view__section' });
+    if (analytics) section.classList.add(sectionKey === 'main' ? 'analytics-main-list' : 'analytics-resource-list');
 
     const heading = el(sectionHeadingTag, {}, [
       el('span', { text: label }),
@@ -148,8 +149,6 @@ export function renderDeckSections(container, {
     const groups = ['Creations', 'Schemes', 'Other'];
     const grouped = analytics && sectionKey === 'main';
     if (grouped) entries.sort(([a], [b]) => groups.indexOf(group(a)) - groups.indexOf(group(b)) || totalCardCost(cardMeta(a)) - totalCardCost(cardMeta(b)));
-    if (grouped) section.classList.add('analytics-main-list');
-    else if (analytics) section.classList.add('analytics-resource-list');
     let previousGroup;
     for (const [path, count] of entries) {
       if (grouped && group(path) !== previousGroup) {

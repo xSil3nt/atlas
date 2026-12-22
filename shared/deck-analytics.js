@@ -74,26 +74,20 @@ export function renderDeckAnalytics(container, options) {
       ]);
     }));
     const total = organs.reduce((sum, [, count]) => sum + count, 0);
-    demand.replaceChildren(el('div', { className: 'analytics-head' }, [heading('Organ demand'), el('small', { text: `${modes.find(([key]) => key === selected)[1]} · ${total} organs` })]),
+    demand.replaceChildren(heading('Organ demand'),
       ...organs.map(([organ, count]) => el('div', { className: 'analytics-organ' }, [
         tokenIcon(organ), el('span', { text: organ }), track(width(count / organs[0][1], ANALYTICS_COLORS[organ])),
         el('b', { text: count }), el('small', { text: pct(count / total) }),
       ])));
   }
   renderChart();
-  const share = count => model.total ? count / model.total : 0;
-  const composition = section(heading('Composition'),
-    track(width(share(model.creations), '#818cf8'), width(share(model.schemes), '#8493ad')),
-    ...[['Creations', model.creations], ['Schemes', model.schemes]].map(([label, count]) =>
-      el('div', { className: 'analytics-meter-label' }, [label, el('b', { text: `${count} · ${pct(share(count))}` })])));
   const hand = section(heading('Opening hand'), el('div', { className: 'analytics-odds' }, ['1+ Creation', '1+ Scheme', '1+ card costing 2 or less', '2+ cards costing 4 or more'].map((label, i) =>
     el('div', { className: 'analytics-meter' }, [
       el('div', { className: 'analytics-meter-label' }, [label, el('b', { text: pct(model.odds[i]) })]),
       track(width(model.odds[i], '#818cf8')),
     ]))));
-  composition.classList.add('analytics-composition');
   hand.classList.add('analytics-hand');
-  container.replaceChildren(stats, el('div', { className: 'analytics-grid' }, [chart, demand, composition, hand]));
+  container.replaceChildren(stats, el('div', { className: 'analytics-grid' }, [chart, demand, hand]));
 }
 
 export function openDeckAnalytics(options) {
@@ -103,10 +97,14 @@ export function openDeckAnalytics(options) {
   renderDeckAnalytics(summary, options);
   renderDeckSections(lists, { ...options, analytics: true });
   summary.querySelector('.analytics-grid').append(lists.firstElementChild);
-  dialog.append(el('div', { className: 'analytics-dialog-head' }, [
+  dialog.append(el('header', { className: 'analytics-dialog-head' }, [
     el('h2', { text: 'Deck analytics' }),
-    el('button', { type: 'button', className: 'analytics-close', text: 'Close', onClick: () => dialog.close() }),
-  ]), summary, lists);
+    el('button', { type: 'button', className: 'atlas-modal-x', text: '×', 'aria-label': 'Close deck analytics',
+      onClick: () => dialog.close() }),
+  ]), el('div', { className: 'analytics-dialog-body' }, [summary, lists]));
+  dialog.addEventListener('click', event => {
+    if (event.target === dialog) dialog.close();
+  });
   dialog.addEventListener('close', () => dialog.remove(), { once: true });
   document.body.append(dialog);
   dialog.showModal();
