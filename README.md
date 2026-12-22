@@ -9,7 +9,7 @@ Card browser, deckbuilder, 3D pack opener, and tournament hub for Lifestitchr.
 - **3D Pack Opener**: Interactive WebGL foil pack opener with pack progress (`Pack X of Y`), `Open remaining` / `Quick open`, and a Full Pool Summary with a `Build deck` action.
 - **Cloud Decks & Share Links**: Discord OAuth accounts, offline-capable `My Decks` library with sync queue, conflict resolution, version history checkpoints, and `/share` links with OpenGraph/Twitter embed previews.
 - **Tournaments**: Double-elimination brackets, custom and shuffled seeding, server-rolled Limited pools, match reporting and dispute resolution, and OpenGraph embed previews on `/events` routes.
-- **Admin Tools**: GitHub-backed live Card Editor with revision restore, plus account management.
+- **Admin Tools**: GitHub-backed live Card Editor and account management.
 - **PWA**: Installable Web App Manifest and offline shell caching for static assets and card catalog data.
 
 ## Local dev
@@ -32,7 +32,7 @@ npm run dev:worker
 
 - `APP_ORIGIN` — Base origin for the worker (for local dev: `http://127.0.0.1:8787`)
 - `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` — Discord OAuth credentials
-- `GITHUB_APP_ID`, `GITHUB_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_COMMIT_AUTHORS` — GitHub App credentials for live card editing
+- `GITHUB_APP_ID`, `GITHUB_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_COMMIT_AUTHORS`, `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET` — GitHub App credentials for live card editing
 - `IMGBB_KEY` — Image host key for `/api/atlas-upload` (local download is used as fallback)
 - `ATLAS_PAUSE_WRITES` — Set to `1` to pause write operations
 
@@ -56,7 +56,7 @@ npm run dev:worker
    ```sh
    npm run db:remote
    ```
-3. Configure secrets and variables on `atlas-v2` (`DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `GITHUB_APP_ID`, `GITHUB_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_COMMIT_AUTHORS`, `IMGBB_KEY`).
+3. Configure secrets and variables on `atlas-v2` (`DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `GITHUB_APP_ID`, `GITHUB_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_COMMIT_AUTHORS`, `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`, `IMGBB_KEY`).
 4. Build and deploy:
    ```sh
    npm run deploy
@@ -65,3 +65,5 @@ npm run dev:worker
    ```sh
    ATLAS_BOOTSTRAP_ALLOW_REMOTE=1 node scripts/bootstrap-admins.mjs --remote
    ```
+
+Admin GitHub linking uses the existing GitHub App with its callback set to `/api/auth/github/callback`. Set `GITHUB_OAUTH_CLIENT_ID` and `GITHUB_OAUTH_CLIENT_SECRET` on the Worker; no user email or repository permissions are required. The bot identity can be overridden with `GITHUB_BOT_NAME` and `GITHUB_BOT_EMAIL`. Upload a logo in the GitHub App settings to update its bot avatar.

@@ -5,6 +5,7 @@ import { uploadAtlas } from './upload.js';
 import { HttpError, json } from './http.js';
 import { authRoute, clientAddress, rateLimit } from './auth.js';
 import { accountsRoute } from './accounts.js';
+import { githubLinkRoute } from './github-link.js';
 import { decksRoute, loadSharePreviewMeta, loadSharedDeck, serveDeckPreviewImage, serveSharePreviewImage, uploadSharePreview } from './decks.js';
 import { eventsRoute, loadEventPreview } from './events.js';
 import { deckPreview, eventPreview } from './deck-preview.js';
@@ -77,7 +78,7 @@ export default {
           }
           return await uploadSharePreview(request, env);
         }
-        return await authRoute(request, env, url) ?? await accountsRoute(request, env, url)
+        return await authRoute(request, env, url) ?? await githubLinkRoute(request, env, url) ?? await accountsRoute(request, env, url)
           ?? await decksRoute(request, env, url) ?? await eventsRoute(request, env, url)
           ?? await cardEditorRoute(request, env, url)
           ?? json({ error: 'Not found.' }, 404);

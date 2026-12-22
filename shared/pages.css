@@ -1055,3 +1055,6 @@ body[data-atlas-page] #deck-fab { display: none; }
   .atlas-identity { gap: .35rem; }
   .atlas-sections a { font-size: .76rem; padding-inline: .15rem; }
 }
+
+.account-github { border-top: 1px solid var(--border); margin-top: 1rem; padding-top: 1rem; }
+.account-github p { color: var(--muted); font-size: .84rem; margin: .4rem 0 .65rem; }

@@ -367,8 +367,7 @@ export function mountCardEditor({
       resourceGroup.append(checkLabel);
     }
 
-    const gameplay = element('section', 'card-editor-gameplay');
-    gameplay.append(element('h3', '', 'Gameplay'), resourceGroup);
+    details.append(resourceGroup);
 
     const costs = element('fieldset', 'card-editor-costs');
     costs.append(element('legend', '', 'Cost'));
@@ -376,7 +375,7 @@ export function mountCardEditor({
       const input = document.createElement('input'); input.type = 'number'; input.min = '0'; input.step = '1'; input.name = `cost-${resource}`; input.setAttribute('aria-label', `${resource} cost`);
       costs.append(control(resource, input, tokenIcon(resource, '')));
     }
-    gameplay.append(costs);
+    details.append(costs);
 
     const ability = document.createElement('textarea'); ability.name = 'abilityText'; ability.rows = 6; ability.setAttribute('aria-label', 'Ability text'); ability.value = draft.abilityText ?? '';
     const abilityToolbar = element('div', 'card-editor-ability-toolbar');
@@ -398,16 +397,16 @@ export function mountCardEditor({
     }
     const abilityWrapper = control('Ability text', ability);
     abilityWrapper.insertBefore(abilityToolbar, ability);
-    gameplay.append(abilityWrapper);
+    details.append(abilityWrapper);
 
     const stats = element('div', 'card-editor-stats');
     for (const key of ['might', 'vigor']) {
       const input = document.createElement('input'); input.type = 'number'; input.step = '1'; input.name = key; input.setAttribute('aria-label', key[0].toUpperCase() + key.slice(1));
       stats.append(control(key[0].toUpperCase() + key.slice(1), input));
     }
-    gameplay.append(stats);
+    details.append(stats);
 
-    mainCol.append(details, gameplay);
+    mainCol.append(details);
     form.append(mainCol, sideCol);
     fillForm(form, draft);
 
@@ -480,7 +479,7 @@ export function mountCardEditor({
     });
 
     const onFormChange = event => {
-      if (event.target === artPicker || event.target.closest('.card-editor-restore')) return;
+      if (event.target === artPicker) return;
       dirty = true;
       setStatus(liveNotice, 'Unsaved changes', 'dirty');
       if (draftKind === 'add' && !pathManuallyEdited && (event.target === form.elements.name || event.target === form.elements.group)) {
@@ -554,99 +553,6 @@ export function mountCardEditor({
       destructiveActions.append(removeButton);
       form.append(destructiveActions);
     }
-
-    const restorePanel = element('details', 'card-editor-restore');
-    restorePanel.append(element('summary', '', 'Restore from revision'));
-    restorePanel.hidden = draftKind !== 'edit';
-    const sourceSha = textInput('', 'sourceSha');
-    sourceSha.autocomplete = 'off'; sourceSha.spellcheck = false; sourceSha.placeholder = '40-character commit SHA';
-    sourceSha.maxLength = 40; sourceSha.setAttribute('aria-label', 'Source commit SHA');
-    const sourceLabel = control('Source revision', sourceSha);
-    const previewRestoreButton = element('button', 'card-editor-restore-preview', 'Preview restore'); previewRestoreButton.type = 'button';
-    const previewRestoreStatus = element('p', 'card-editor-restore-status'); previewRestoreStatus.setAttribute('role', 'status');
-    const applyRestoreButton = element('button', 'card-editor-restore-apply atlas-primary', 'Restore this card'); applyRestoreButton.type = 'button'; applyRestoreButton.disabled = true;
-    restorePanel.append(sourceLabel, element('div', 'atlas-actions', ''), previewRestoreStatus);
-    restorePanel.querySelector('.atlas-actions').append(previewRestoreButton, applyRestoreButton);
-    form.append(restorePanel);
-
-    let restorePreview = null;
-    sourceSha.addEventListener('input', () => {
-      restorePreview = null;
-      applyRestoreButton.disabled = true;
-      setStatus(previewRestoreStatus, '');
-    });
-    previewRestoreButton.addEventListener('click', async () => {
-      const source = sourceSha.value.trim().toLowerCase();
-      if (!isCatalogSha(source)) {
-        setStatus(previewRestoreStatus, 'Enter a full 40-character commit SHA.', 'error'); return;
-      }
-      applyRestoreButton.disabled = true;
-      restorePreview = null;
-      setStatus(previewRestoreStatus, 'Loading restore preview…');
-      try {
-        const query = new URLSearchParams({ baseSha: headSha, sourceSha: source, path: existing.path });
-        restorePreview = await request(`/api/admin/cards/revert-preview?${query}`);
-        const fieldsChanged = restorePreview.changed?.fields ?? [];
-        const items = [
-          `Current: ${restorePreview.currentCard?.name ?? 'card absent'}`,
-          `At source: ${restorePreview.restoreCard?.name ?? 'card absent'}`,
-          fieldsChanged.length ? `Fields: ${fieldsChanged.join(', ')}` : 'No metadata field changes',
-          restorePreview.changed?.artwork ? 'Artwork differs' : 'Artwork matches',
-          restorePreview.canRevert ? '' : (restorePreview.reason || 'This revision cannot be restored.'),
-        ].filter(Boolean);
-        setStatus(previewRestoreStatus, items.join('\n'), restorePreview.canRevert ? '' : 'warning');
-        previewRestoreStatus.style.whiteSpace = 'pre-line';
-        applyRestoreButton.disabled = !restorePreview.canRevert;
-      } catch (error) {
-        setStatus(previewRestoreStatus, error.message || 'Could not preview this revision.', 'error');
-      }
-    });
-    applyRestoreButton.addEventListener('click', async () => {
-      if (!restorePreview?.canRevert || restorePreview.baseSha !== headSha || restorePreview.path !== existing?.path) {
-        setStatus(previewRestoreStatus, 'Refresh the preview before restoring.', 'error'); return;
-      }
-      if (dirty) {
-        const discardOk = await confirmDialog({
-          title: 'Discard unsaved changes',
-          message: 'Discard unsaved changes?',
-          confirmLabel: 'Discard and restore',
-          danger: true,
-        });
-        if (!discardOk) return;
-      }
-      const restoreName = restorePreview.restoreCard?.name;
-      const changedFields = restorePreview.changed?.fields ?? [];
-      const diffDetails = [
-        changedFields.length ? `Fields: ${changedFields.join(', ')}` : 'No metadata field changes',
-        restorePreview.changed?.artwork ? 'Artwork changes' : 'Artwork matches',
-      ];
-      const confirmMsg = restorePreview.restoreCard
-        ? `Restore ${restoreName} and its artwork at ${existing.path} from ${restorePreview.sourceSha}?`
-        : `Remove ${existing.name} and its artwork because it did not exist at ${restorePreview.sourceSha}?`;
-      const ok = await confirmDialog({
-        title: 'Restore card',
-        message: confirmMsg,
-        details: diffDetails,
-        confirmLabel: 'Restore',
-      });
-      if (!ok) return;
-
-      applyRestoreButton.disabled = true;
-      setStatus(previewRestoreStatus, 'Restoring…');
-      try {
-        const result = await request('/api/admin/cards/revert', {
-          method: 'POST',
-          body: { operationId: makeOperationKey('card'), baseSha: headSha, sourceSha: restorePreview.sourceSha, path: existing.path },
-        });
-        dirty = false;
-        selectedPath = restorePreview.restoreCard ? existing.path : '';
-        await loadCatalog({ preserveDraft: false });
-        setStatus(status, result.status === 'saved-pending-sync' ? 'Saved. Catalog refresh pending.' : 'Card restored.');
-      } catch (error) {
-        setStatus(previewRestoreStatus, error.message || 'Restore failed.', 'error');
-        applyRestoreButton.disabled = false;
-      }
-    });
 
     form.addEventListener('submit', event => {
       event.preventDefault(); saveCard(form, existing, draft);

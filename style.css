@@ -49,6 +49,16 @@
   --bp-narrow: 600px;
 }
 
+/* Keep scrollable panels consistent with the dark interface. */
+* { scrollbar-width: thin; scrollbar-color: var(--muted2) transparent; }
+@supports not (scrollbar-color: auto) {
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--muted2); border-radius: 999px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+  ::-webkit-scrollbar-corner { background: transparent; }
+}
+
 body {
   background: var(--bg);
   background-image: var(--bg-gradient);

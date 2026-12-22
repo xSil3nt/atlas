@@ -179,7 +179,6 @@
 }
 
 .card-editor-art-header h3,
-.card-editor-gameplay h3,
 .card-editor-preview-box h3 {
   margin: 0 0 .25rem;
   font-size: 1.05rem;
@@ -266,12 +265,7 @@
   color: var(--text);
 }
 
-.card-editor-gameplay {
-  display: grid;
-  gap: .85rem;
-  border-top: 1px solid var(--border);
-  padding-top: 1rem;
-}
+.card-editor-details > :not(:first-child) { margin-top: .85rem; }
 
 .card-editor-resources,
 .card-editor-costs {
@@ -354,15 +348,11 @@
 .card-editor-form-status[data-state="conflict"] { color: var(--danger); }
 .card-editor-form-status[data-state="success"] { color: var(--success); }
 
-.card-editor-destructive-actions,
-.card-editor-restore {
+.card-editor-destructive-actions {
   grid-column: 1 / -1;
   border-top: 1px solid var(--border);
   padding-top: 1rem;
 }
-
-.card-editor-restore summary { cursor: pointer; color: var(--text); font-weight: 500; }
-.card-editor-restore > :not(summary) { margin-top: .7rem; }
 
 @media (max-width: 960px) {
   .card-editor-form { grid-template-columns: minmax(0, 1fr); }

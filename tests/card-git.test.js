@@ -119,7 +119,7 @@ test('paths are restricted and recovery helpers inspect branch ancestry and adva
   assert.equal(await advanceCardRef('token', nextSha, { fetchImpl }), nextSha);
 });
 
-test('card commit records author and defaults committer to Lifestitchr Atlas', async () => {
+test('card commit records author and defaults committer to the Atlas bot', async () => {
   const calls = [];
   const outcomes = [
     { object: { sha: baseSha } },
@@ -139,9 +139,9 @@ test('card commit records author and defaults committer to Lifestitchr Atlas', a
     changes: { 'metadata.json': '{}' },
     fetchImpl,
   });
-  assert.deepEqual(ATLAS_COMMITTER, { name: 'Lifestitchr Atlas', email: 'atlas@shazin.dev' });
+  assert.deepEqual(ATLAS_COMMITTER, { name: 'lifestitchr-atlas[bot]', email: '370469483+lifestitchr-atlas[bot]@users.noreply.github.com' });
   assert.deepEqual(calls[3].body.author, { name: 'Nemesystroid', email: 'atlas@shazin.dev' });
-  assert.deepEqual(calls[3].body.committer, { name: 'Lifestitchr Atlas', email: 'atlas@shazin.dev' });
+  assert.deepEqual(calls[3].body.committer, { name: 'lifestitchr-atlas[bot]', email: '370469483+lifestitchr-atlas[bot]@users.noreply.github.com' });
 });
 
 test('card commit sanitizes unsafe Git identity values and falls back cleanly', async () => {
@@ -169,8 +169,8 @@ test('card commit sanitizes unsafe Git identity values and falls back cleanly', 
   };
   await runCommit({ name: ' <Nem>\n... ', email: 'not an email' });
   await runCommit({ name: '<<<...>>>', email: '' });
-  assert.deepEqual(commitBodies[0].author, { name: 'Nem', email: 'atlas@shazin.dev' });
-  assert.deepEqual(commitBodies[0].committer, { name: 'Lifestitchr Atlas', email: 'atlas@shazin.dev' });
-  assert.deepEqual(commitBodies[1].author, { name: 'Atlas admin', email: 'atlas@shazin.dev' });
-  assert.deepEqual(commitBodies[1].committer, { name: 'Lifestitchr Atlas', email: 'atlas@shazin.dev' });
+  assert.deepEqual(commitBodies[0].author, { name: 'Nem', email: '370469483+lifestitchr-atlas[bot]@users.noreply.github.com' });
+  assert.deepEqual(commitBodies[0].committer, { name: 'lifestitchr-atlas[bot]', email: '370469483+lifestitchr-atlas[bot]@users.noreply.github.com' });
+  assert.deepEqual(commitBodies[1].author, { name: 'Atlas admin', email: '370469483+lifestitchr-atlas[bot]@users.noreply.github.com' });
+  assert.deepEqual(commitBodies[1].committer, { name: 'lifestitchr-atlas[bot]', email: '370469483+lifestitchr-atlas[bot]@users.noreply.github.com' });
 });

@@ -5,7 +5,7 @@ const appRoot = 'https://api.github.com/app/installations';
 const apiVersion = '2022-11-28';
 const encoder = new TextEncoder();
 
-export const ATLAS_COMMITTER = Object.freeze({ name: 'Lifestitchr Atlas', email: 'atlas@shazin.dev' });
+export const ATLAS_COMMITTER = Object.freeze({ name: 'lifestitchr-atlas[bot]', email: '370469483+lifestitchr-atlas[bot]@users.noreply.github.com' });
 
 function base64url(bytes) {
   let binary = '';

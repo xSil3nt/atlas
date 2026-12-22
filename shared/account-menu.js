@@ -68,6 +68,10 @@ async function mountAccount() {
   const controls = document.getElementById('account-controls');
   const name = document.getElementById('account-name');
   const status = document.getElementById('account-status');
+  const githubSection = document.getElementById('account-github');
+  const githubStatus = document.getElementById('account-github-status');
+  const githubAction = document.getElementById('account-github-action');
+  let github = null;
   const params = new URLSearchParams(location.search);
   const signin = params.get('signin');
 
@@ -77,6 +81,13 @@ async function mountAccount() {
     signIn.hidden = Boolean(user);
     if (profileCard) profileCard.hidden = !user;
     controls.hidden = !user;
+    githubSection.hidden = !isAdmin;
+    if (isAdmin) {
+      githubStatus.textContent = github?.login ? `Connected as ${github.login}` : 'Connect GitHub to credit your card edits.';
+      githubAction.textContent = github?.login ? 'Disconnect GitHub' : 'Connect GitHub';
+      githubAction.disabled = !github || (!github.login && !github.available);
+      if (github && !github.available && !github.login) githubStatus.textContent = 'GitHub linking is not configured yet.';
+    }
 
     const labelNode = button.querySelector('.account-toggle-label');
     if (labelNode) labelNode.textContent = user ? (user.name || 'Account') : 'Sign in';
@@ -108,6 +119,30 @@ async function mountAccount() {
   }
   button.hidden = false;
   render();
+  async function loadGithub() {
+    if (!isAdminUser(account?.user)) return;
+    try { github = await accountRequest('/api/account/github'); render(); }
+    catch { githubStatus.textContent = 'Could not load GitHub connection.'; }
+  }
+  await loadGithub();
+  githubAction.addEventListener('click', async () => {
+    githubAction.disabled = true;
+    try {
+      if (github?.login) { await accountRequest('/api/account/github', { method: 'DELETE' }); await loadGithub(); }
+      else {
+        const returnPath = location.pathname + location.search + location.hash;
+        const result = await accountRequest('/api/account/github/connect?' + new URLSearchParams({ return: returnPath }), { method: 'POST' });
+        location.assign(result.url);
+      }
+    } catch (error) { githubStatus.textContent = error.message; githubAction.disabled = false; }
+  });
+  const githubResult = params.get('github');
+  if (githubResult) {
+    params.delete('github');
+    history.replaceState(history.state, '', location.pathname + (params.size ? '?' + params : '') + location.hash);
+    status.textContent = ({ connected: 'GitHub connected.', cancelled: 'GitHub connection cancelled.', expired: 'GitHub connection expired. Try again.', unavailable: 'GitHub connection unavailable.', 'already-linked': 'That GitHub account is already connected to another Atlas account.' })[githubResult] || 'GitHub connection unavailable.';
+    dialog.showModal();
+  }
   function discordSignInUrl() {
     const returnPath = location.pathname + location.search + location.hash;
     return '/api/auth/discord?' + new URLSearchParams({ return: returnPath });

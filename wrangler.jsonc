@@ -19,7 +19,8 @@
     "run_worker_first": ["/api", "/api/*", "/og/*", "/share", "/share/*", "/events", "/events/*", "/packs", "/packs/*", "/anarchy", "/anarchy/", "/anarchy.html"]
   },
   "vars": {
-    "APP_ORIGIN": "https://atlas.shazin.dev"
+    "APP_ORIGIN": "https://atlas.shazin.dev",
+    "GITHUB_OAUTH_CLIENT_ID": "Iv23liMYZE1ROn9dDPKv"
   },
   "d1_databases": [
     {
