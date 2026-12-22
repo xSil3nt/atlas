@@ -103,7 +103,6 @@ export function openDeckAnalytics(options) {
   const lists = el('div', { className: 'deck-view__sections analytics-lists' });
   renderDeckAnalytics(summary, options);
   renderDeckSections(lists, { ...options, analytics: true });
-  summary.querySelector('.analytics-grid').append(lists.firstElementChild);
   dialog.append(el('header', { className: 'analytics-dialog-head' }, [
     el('h2', { text: 'Deck analytics' }),
     el('button', { type: 'button', className: 'atlas-modal-x', text: '×', 'aria-label': 'Close deck analytics',

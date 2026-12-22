@@ -139,7 +139,7 @@ export function mountDeckLibrary({
   const descWrap = h('div', { className: 'deck-library__desc-wrap' }, [descView, descEditor]);
 
   const analytics = h('div', { className: 'deck-analytics' });
-  const cardsPreview = h('div', { className: 'deck-view__sections' });
+  const cardsPreview = h('div', { className: 'deck-view__sections analytics-lists' });
 
   editor.append(deckHero, conflictCard, descWrap, analytics, cardsPreview);
 
@@ -558,7 +558,6 @@ export function mountDeckLibrary({
       openCardPreview,
       sectionHeadingTag: 'h4',
     });
-    analytics.querySelector('.analytics-grid').append(cardsPreview.firstElementChild);
     editor.hidden = false;
     if (!skipRender) render();
   }
