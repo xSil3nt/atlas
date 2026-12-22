@@ -1,4 +1,5 @@
 import { isCatalogSha, pinnedCardUrl, repoUrl } from './cards-source.js';
+import { deckAnalytics, identityColors } from './deck-analytics-model.js';
 import { modeLabel } from './modes.js';
 import {
   DEFAULT_THEME_COLOR,
@@ -259,7 +260,7 @@ function drawOrganAndTypeRow(ctx, summary, tokenImages, startY, maxWidth) {
   const typeParts = [];
   if (summary.creations > 0) typeParts.push(`${summary.creations} Creation${summary.creations === 1 ? '' : 's'}`);
   if (summary.schemes > 0) typeParts.push(`${summary.schemes} Scheme${summary.schemes === 1 ? '' : 's'}`);
-  if (!typeParts.length) return;
+  if (!typeParts.length) return cursorY;
 
   const splitText = typeParts.join(' · ');
   ctx.font = '500 19px "Inter", system-ui, sans-serif';
@@ -275,25 +276,28 @@ function drawOrganAndTypeRow(ctx, summary, tokenImages, startY, maxWidth) {
   } else if (cursorY + 34 <= 406) {
     ctx.fillStyle = '#8b93a8';
     ctx.fillText(truncateToWidth(ctx, splitText, maxWidth), 56, cursorY + 34);
+    cursorY += 34;
   }
+  return cursorY;
 }
 
-function drawCostCurve(ctx, summary, primaryColor) {
+function drawCardsBreakdown(ctx, summary, analytics, contentBottom) {
   const x = 56;
   const width = 500;
-  const dividerY = 420;
+  const dividerY = Math.min(420, Math.max(240, contentBottom + 24));
+  const headingY = dividerY + 30;
 
   ctx.fillStyle = 'rgba(255, 255, 255, 0.09)';
   ctx.fillRect(x, dividerY, width, 1);
 
-  ctx.font = '600 16px "Inter", system-ui, sans-serif';
-  ctx.fillStyle = '#94a3b8';
-  ctx.fillText('Cost Curve', x, 450);
+  ctx.font = '700 22px "Inter", system-ui, sans-serif';
+  ctx.fillStyle = '#cbd5e1';
+  ctx.fillText('Cards Breakdown', x, headingY);
 
   if (summary.avgCost !== null) {
     ctx.textAlign = 'right';
     ctx.fillStyle = '#cbd5e1';
-    ctx.fillText(`Avg ${summary.avgCost.toFixed(1)}`, x + width, 450);
+    ctx.fillText(`Avg ${summary.avgCost.toFixed(1)}`, x + width, headingY);
     ctx.textAlign = 'left';
   }
 
@@ -306,7 +310,8 @@ function drawCostCurve(ctx, summary, primaryColor) {
     return;
   }
 
-  const maxCount = Math.max(...summary.costBuckets.map(bucket => bucket.count), 0);
+  const { bins } = analytics.breakdown();
+  const maxCount = Math.max(...bins.map(bucket => bucket.count), 0);
   if (maxCount === 0) {
     ctx.font = '600 22px "Outfit", system-ui, sans-serif';
     ctx.fillStyle = '#cbd5e1';
@@ -316,24 +321,39 @@ function drawCostCurve(ctx, summary, primaryColor) {
     return;
   }
 
-  const colW = width / summary.costBuckets.length;
-  const barW = 48;
-  const baselineY = 552;
-  const maxBarH = 74;
+  const colW = width / bins.length;
+  const barW = Math.min(68, colW * .72);
+  const baselineY = 560;
+  const maxBarH = baselineY - headingY - 30;
 
   ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
   ctx.fillRect(x, baselineY, width, 1);
 
-  for (let i = 0; i < summary.costBuckets.length; i += 1) {
-    const bucket = summary.costBuckets[i];
+  for (let i = 0; i < bins.length; i += 1) {
+    const bucket = bins[i];
     const barX = Math.round(x + i * colW + (colW - barW) / 2);
 
     if (bucket.count > 0) {
       const barH = Math.max(8, Math.round((bucket.count / maxCount) * maxBarH));
       const barY = baselineY - barH;
+      let bottom = baselineY;
+      ctx.save();
       topRoundedRectPath(ctx, barX, barY, barW, barH, 4);
-      ctx.fillStyle = bucket.count === maxCount ? primaryColor : rgba(primaryColor, 0.78);
-      ctx.fill();
+      ctx.clip();
+      for (const segment of bucket.segments) {
+        const height = barH * segment.count / bucket.count;
+        const [left, right] = identityColors(segment.identity);
+        let fill = left;
+        if (right) {
+          fill = ctx.createLinearGradient(barX, 0, barX + barW, 0);
+          fill.addColorStop(.14, left);
+          fill.addColorStop(.86, right);
+        }
+        ctx.fillStyle = fill;
+        ctx.fillRect(barX, bottom - height, barW, height);
+        bottom -= height;
+      }
+      ctx.restore();
 
       ctx.font = '700 17px "Inter", system-ui, sans-serif';
       ctx.fillStyle = '#f8fafc';
@@ -344,7 +364,7 @@ function drawCostCurve(ctx, summary, primaryColor) {
     ctx.font = '600 16px "Inter", system-ui, sans-serif';
     ctx.fillStyle = '#8b93a8';
     ctx.textAlign = 'center';
-    ctx.fillText(bucket.label, barX + barW / 2, 576);
+    ctx.fillText(bucket.label, barX + barW / 2, 585);
   }
   ctx.textAlign = 'left';
 }
@@ -520,10 +540,10 @@ export async function renderDeckPreviewCanvas(deck, {
   }
 
   if (cursorY <= 398) {
-    drawOrganAndTypeRow(ctx, summary, tokenImages, cursorY, leftMaxWidth);
+    cursorY = drawOrganAndTypeRow(ctx, summary, tokenImages, cursorY, leftMaxWidth);
   }
 
-  drawCostCurve(ctx, summary, primaryColor);
+  drawCardsBreakdown(ctx, summary, deckAnalytics(deck?.contents?.main ?? deck?.main, cardMeta), cursorY);
   drawShowcaseFan(ctx, loadedCards, primaryColor);
 
   return { canvas, themeColor: primaryColor, summary };

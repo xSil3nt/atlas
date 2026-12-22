@@ -82,7 +82,7 @@ test('ImgBB upload rejects unexpected hosts and returns 502 on provider failure'
 });
 
 test('Worker routes /og/share/:token.jpg to stored preview bytes and rejects non-GET methods', async () => {
-  const { sql, DB } = createMemoryD1(['0001_catalog.sql', '0002_accounts.sql', '0003_decks.sql', '0007_deck_previews.sql'], { foreignKeys: true });
+  const { sql, DB } = createMemoryD1(['0001_catalog.sql', '0002_accounts.sql', '0003_decks.sql', '0007_deck_previews.sql', '0008_preview_format.sql'], { foreignKeys: true });
   const userId = '1'.repeat(64);
   const deckId = '2'.repeat(64);
   const shareToken = '3'.repeat(64);
@@ -111,7 +111,7 @@ test('Worker routes /og/share/:token.jpg to stored preview bytes and rejects non
 });
 
 test('Worker uploads stateless share previews via POST /api/share-preview and serves /og/card/:id.jpg', async () => {
-  const { DB } = createMemoryD1(['0001_catalog.sql', '0002_accounts.sql', '0003_decks.sql', '0007_deck_previews.sql'], { foreignKeys: true });
+  const { DB } = createMemoryD1(['0001_catalog.sql', '0002_accounts.sql', '0003_decks.sql', '0007_deck_previews.sql', '0008_preview_format.sql'], { foreignKeys: true });
   const env = { APP_ORIGIN: origin, DB };
   const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
 

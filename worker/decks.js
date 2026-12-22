@@ -119,6 +119,7 @@ function deckView(row) {
   return { id: row.id, mode: row.mode, name: row.name, description: row.description,
     cover: row.cover, shareToken: row.share_token, revision: row.revision,
     previewRevision: row.preview_revision ?? null,
+    previewFormat: row.preview_format ?? null,
     contents: JSON.parse(row.contents), casualPool: JSON.parse(row.casual_pool), packsOpened: row.packs_opened, catalogSha: row.catalog_sha,
     updatedAt: row.updated_at };
 }
@@ -321,19 +322,22 @@ async function routeOwned(request, env, url, user, id, tail) {
       }
       targetRevision = parsed;
     }
+    const format = request.headers.get('X-Atlas-Preview-Format') === '2' ? 2 : 1;
     const bytes = await readVerifiedPreviewBytes(request, contentType);
     const themeColor = headerColor || computeDeckSummary({ contents: JSON.parse(row.contents) }).themeColor;
-    await env.DB.prepare(`INSERT INTO deck_previews(deck_id, revision, content_type, theme_color, image, updated_at)
-      VALUES (?, ?, ?, ?, ?, unixepoch())
+    await env.DB.prepare(`INSERT INTO deck_previews(deck_id, revision, content_type, theme_color, image, updated_at, format)
+      VALUES (?, ?, ?, ?, ?, unixepoch(), ?)
       ON CONFLICT(deck_id) DO UPDATE SET
         revision = excluded.revision,
         content_type = excluded.content_type,
         theme_color = excluded.theme_color,
         image = excluded.image,
+        format = excluded.format,
         updated_at = unixepoch()
-      WHERE excluded.revision >= deck_previews.revision`)
-      .bind(id, targetRevision, contentType, themeColor, bytes).run();
-    return json({ previewRevision: targetRevision, themeColor });
+      WHERE excluded.revision > deck_previews.revision OR
+        (excluded.revision = deck_previews.revision AND excluded.format >= deck_previews.format)`)
+      .bind(id, targetRevision, contentType, themeColor, bytes, format).run();
+    return json({ previewRevision: targetRevision, previewFormat: format, themeColor });
   }
   throw new HttpError(404, 'Not found.');
 }
@@ -473,7 +477,7 @@ export async function decksRoute(request, env, url) {
     try {
       rows = await env.DB.prepare(`SELECT d.id, d.owner, d.mode, d.name, d.description, d.cover, d.share_token,
           d.revision, d.contents, d.casual_pool, d.packs_opened, d.catalog_sha, d.updated_at,
-          p.revision AS preview_revision
+          p.revision AS preview_revision, p.format AS preview_format
         FROM decks d
         LEFT JOIN deck_previews p ON p.deck_id = d.id
         WHERE d.owner = ?

@@ -7,7 +7,7 @@ import { decksRoute, serveDeckPreviewImage } from '../worker/decks.js';
 const userId = 'a'.repeat(64);
 
 async function fixture() {
-  const { sql, DB } = createMemoryD1(['0001_catalog.sql', '0002_accounts.sql', '0003_decks.sql', '0007_deck_previews.sql'], { foreignKeys: true });
+  const { sql, DB } = createMemoryD1(['0001_catalog.sql', '0002_accounts.sql', '0003_decks.sql', '0007_deck_previews.sql', '0008_preview_format.sql'], { foreignKeys: true });
   const auth = await seedAccount(sql, { id: userId, discordId: '111111111111111111', name: 'Player', tokenChar: 'b' });
   const env = { DB, APP_ORIGIN: ORIGIN };
   const call = (path, { signed = true, ...options } = {}) => callRoute(decksRoute, env, path, {
@@ -148,7 +148,7 @@ test('deck preview uploads validate image type, signatures, size, and revision, 
     body: jpegBytes,
   });
   assert.equal(uploaded.status, 200);
-  assert.deepEqual(await uploaded.json(), { previewRevision: 1, themeColor: '#dc2626' });
+  assert.deepEqual(await uploaded.json(), { previewRevision: 1, previewFormat: 1, themeColor: '#dc2626' });
 
   const patched = await call(`/api/decks/${deck.id}`, {
     method: 'PATCH',
@@ -166,13 +166,14 @@ test('deck preview uploads validate image type, signatures, size, and revision, 
 
   const uploadedV2 = await call(`/api/decks/${deck.id}/preview`, {
     method: 'PUT',
-    headers: { 'Content-Type': 'image/png', 'X-Atlas-Deck-Revision': '2' },
+    headers: { 'Content-Type': 'image/png', 'X-Atlas-Deck-Revision': '2', 'X-Atlas-Preview-Format': '2' },
     body: pngBytes,
   });
   assert.equal(uploadedV2.status, 200);
 
   const list = await (await call('/api/decks')).json();
   assert.equal(list.decks[0].previewRevision, 2);
+  assert.equal(list.decks[0].previewFormat, 2);
   assert.equal('image' in list.decks[0], false);
 
   const shared = (await (await call(`/api/shared-decks/${deck.shareToken}`, { signed: false })).json()).deck;
