@@ -125,11 +125,11 @@ export async function mountSharedDeck(root, {
     }
 
     const info = el('div', { className: 'shared-deck__hero-info' });
+    info.append(el('h2', { className: 'shared-deck__heading', text: shared.name || 'Shared deck' }));
     if (shared.author) {
       info.append(el('p', { className: 'shared-deck__author', text: `By ${shared.author}` }));
     }
     info.append(
-      el('h2', { className: 'shared-deck__heading', text: shared.name || 'Shared deck' }),
       el('div', { className: 'shared-deck__meta', text: `${modeName} · ${mainTotal} main, ${resTotal} resource` }),
     );
 
