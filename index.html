@@ -14,6 +14,19 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Outfit:wght@600;700&display=swap" rel="stylesheet">
+  <script>
+    try {
+      const saved = JSON.parse(localStorage.getItem('atlas.theme.vars.v1') || 'null');
+      if (saved && saved.vars && typeof saved.vars === 'object') {
+        const root = document.documentElement;
+        if (saved.id) root.dataset.theme = saved.id;
+        if (saved.scheme) root.dataset.themeScheme = saved.scheme;
+        for (const [k, v] of Object.entries(saved.vars)) root.style.setProperty(k, v);
+        const meta = document.querySelector('meta[name="theme-color"]');
+        if (meta && saved.themeColor) meta.setAttribute('content', saved.themeColor);
+      }
+    } catch {}
+  </script>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="shared/pages.css">
 </head>

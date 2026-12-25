@@ -15,6 +15,8 @@ import { mountDeckLibrary } from './shared/deck-library.js';
 import { openDeckAnalytics } from './shared/deck-analytics.js';
 import { accountReady, accountRequest, atlasAccount, setSignoutHandler } from './shared/account-menu.js';
 import { confirmDialog } from './shared/ui-dialogs.js';
+import { initThemeEngine } from './shared/theme-engine.js';
+initThemeEngine();
 const ATLAS_COLS = 10;
 const ATLAS_ROWS = 7;
 const MAX_COPIES = 3;
