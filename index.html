@@ -217,12 +217,23 @@
       <button value="logout" formnovalidate>Sign out</button>
     </div>
   </form>
+  <section id="account-appearance" class="account-appearance">
+    <div class="account-appearance-info">
+      <strong>Appearance</strong>
+      <span class="account-appearance-current">
+        <span id="account-theme-swatches" class="theme-swatches" aria-hidden="true"></span>
+        <span id="account-theme-name">Atlas</span>
+      </span>
+    </div>
+    <button id="account-theme-open" type="button" class="atlas-ghost">Change theme</button>
+  </section>
   <section id="account-github" class="account-github" hidden>
     <strong>GitHub</strong>
     <p id="account-github-status"></p>
     <button id="account-github-action" type="button"></button>
   </section>
 </dialog>
+<dialog id="theme-dialog" class="atlas-dialog theme-dialog" aria-labelledby="theme-dialog-title"></dialog>
 <script type="module" src="/app.js"></script>
 <script type="module" src="/shared/account-menu.js"></script>
 </body>
