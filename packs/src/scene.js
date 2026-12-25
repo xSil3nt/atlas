@@ -3,7 +3,6 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import {
   packTexture,
   cardTexture,
-  tableTexture,
   preloadCards, disposeTextures,
 } from "./textures.js";
 import { makeRarityHalo, rarityFinish } from "./rarity-effects.js";
@@ -60,6 +59,10 @@ export function cardExitPosition(camera, root, card, direction) {
   return root.worldToLocal(camera.localToWorld(center));
 }
 
+function readThemeBg() {
+  return getComputedStyle(document.documentElement).getPropertyValue("--bg").trim() || "#0a0c12";
+}
+
 export class PackScene {
   constructor(container, { makePack, initialPack, getNextPack, onState, onError, canOpen = () => true }) {
     this.container = container;
@@ -82,7 +85,10 @@ export class PackScene {
     this.gripRotation = new THREE.Vector2();
     this.reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color("#0a0c12");
+    const bg = readThemeBg();
+    this.scene.background = new THREE.Color(bg);
+    this.onThemeChange = () => this.syncTheme();
+    document.addEventListener("atlas-theme-change", this.onThemeChange);
     this.camera = new THREE.PerspectiveCamera(36, 1, 0.1, 60);
     this.camera.position.set(0, 0.05, 7.5);
     this.camera.lookAt(0, 0, 0);
@@ -159,17 +165,9 @@ export class PackScene {
     this.scene.add(strip);
   }
   makeTable() {
-    const tex = tableTexture();
-    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(5, 5);
     const plane = new THREE.Mesh(
       new THREE.PlaneGeometry(100, 100),
-      new THREE.MeshStandardMaterial({
-        color: 0x0a0c12,
-        map: tex,
-        roughness: 0.97,
-        metalness: 0.04,
-      }),
+      new THREE.ShadowMaterial({ opacity: 0.25 }),
     );
     // Keep the backdrop behind the full rotation envelope of the pouch.
     // A nearby plane cuts off corners when the tall pack turns away from us.
@@ -788,7 +786,11 @@ export class PackScene {
     });
     this.renderer.render(this.scene, this.camera);
   }
+  syncTheme() {
+    this.scene.background?.set?.(readThemeBg());
+  }
   dispose() {
+    document.removeEventListener("atlas-theme-change", this.onThemeChange);
     this.renderer.setAnimationLoop(null);
     this.resizeObserver.disconnect();
     this.scene.traverse((o) => {

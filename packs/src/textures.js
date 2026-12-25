@@ -59,19 +59,6 @@ export function packTexture() {
   return configure(loader.load(import.meta.env.BASE_URL + 'textures/pack.webp'));
 }
 
-export function tableTexture() {
-  return canvas(256, 256, (ctx, width, height) => {
-    ctx.fillStyle = '#0a0c12';
-    ctx.fillRect(0, 0, width, height);
-    let seed = 7919;
-    for (let i = 0; i < 3500; i++) {
-      seed = (seed * 16807) % 2147483647;
-      ctx.fillStyle = i % 2 ? '#ffffff03' : '#00000004';
-      ctx.fillRect(seed % width, Math.floor(seed / width) % height, 1, 1);
-    }
-  });
-}
-
 export function disposeTextures() {
   for (const texture of cache.values()) texture.dispose();
   cache.clear();
