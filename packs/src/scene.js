@@ -117,7 +117,6 @@ export class PackScene {
     env.dispose();
     pmrem.dispose();
     this.lighting();
-    this.makeTable();
     this.makeWrapper();
     // Pack assets are preloaded before the scene is created.
     this.buildCards(initialPack || this.factory());
@@ -163,36 +162,6 @@ export class PackScene {
     strip.position.set(-4, -1, 2);
     strip.lookAt(0, 0, 0);
     this.scene.add(strip);
-  }
-  makeTable() {
-    const plane = new THREE.Mesh(
-      new THREE.PlaneGeometry(100, 100),
-      new THREE.ShadowMaterial({ opacity: 0.25 }),
-    );
-    // Keep the backdrop behind the full rotation envelope of the pouch.
-    // A nearby plane cuts off corners when the tall pack turns away from us.
-    plane.position.z = PACK_BACKDROP_Z;
-    plane.receiveShadow = true;
-    this.scene.add(plane);
-    // A large, soft contact shadow anchors the floating object without a decorative backdrop.
-    const c = document.createElement("canvas");
-    c.width = c.height = 128;
-    const ctx = c.getContext("2d"),
-      g = ctx.createRadialGradient(64, 64, 5, 64, 64, 64);
-    g.addColorStop(0, "rgba(0,0,0,.5)");
-    g.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, 128, 128);
-    const shadow = new THREE.Mesh(
-      new THREE.PlaneGeometry(5.5, 7),
-      new THREE.MeshBasicMaterial({
-        map: new THREE.CanvasTexture(c),
-        transparent: true,
-        depthWrite: false,
-      }),
-    );
-    shadow.position.set(0.17, -0.3, PACK_BACKDROP_Z + .02);
-    this.scene.add(shadow);
   }
   makeWrapper() {
     this.wrapper = new THREE.Group();
