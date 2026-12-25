@@ -1,3 +1,4 @@
+import { descriptionEditor } from './description-editor.js';
 import './deck-library.css';
 import { accountRequest, atlasAccount } from './account-menu.js';
 import { RESOURCES } from './catalog.js';
@@ -132,7 +133,7 @@ export function mountDeckLibrary({
   ]);
 
   const descView = h('div', { className: 'deck-library__desc', role: 'button', tabindex: '0', 'aria-label': 'Deck description' });
-  const descInput = h('textarea', { className: 'deck-library__desc-input', rows: '3', maxlength: '2000', placeholder: 'Add a description…', 'aria-label': 'Deck description' });
+  const descInput = descriptionEditor('Deck description', 'Add a description…', 'deck-library__desc-input');
   const descCancelBtn = h('button', { type: 'button', className: 'atlas-ghost', text: 'Cancel' });
   const descSaveBtn = h('button', { type: 'button', className: 'atlas-primary', text: 'Save' });
   const descActions = h('div', { className: 'deck-library__desc-actions' }, [descCancelBtn, descSaveBtn]);
@@ -162,7 +163,7 @@ export function mountDeckLibrary({
   // Save deck modal (opened from Deckbuilder sidebar)
   const saveSummary = h('div', { className: 'deck-save__summary' });
   const newName = h('input', { maxlength: '80', 'aria-label': 'Deck name' });
-  const newDescription = h('textarea', { rows: '2', maxlength: '2000', placeholder: 'Optional', 'aria-label': 'Description' });
+  const newDescription = descriptionEditor('Description', 'Optional');
   const saveError = h('p', { className: 'atlas-modal-error', role: 'alert', hidden: '' });
   const saveCurrentButton = h('button', { type: 'button', className: 'atlas-primary', text: 'Save' });
   const updateActiveButton = h('button', { type: 'button', className: 'atlas-ghost', text: 'Update current', hidden: '' });
