@@ -90,9 +90,10 @@ async function getEventRow(env, eventId) {
 }
 
 async function getPlayerRows(env, eventId) {
-  const result = await env.DB.prepare(`SELECT event_id, user_id, public_name, seed, deck,
-    deck_submitted_at, packs, packs_opened, joined_at
-    FROM event_players WHERE event_id = ? ORDER BY seed ASC, joined_at ASC`).bind(eventId).all();
+  const result = await env.DB.prepare(`SELECT ep.event_id, ep.user_id, u.display_name AS public_name, ep.seed, ep.deck,
+    ep.deck_submitted_at, ep.packs, ep.packs_opened, ep.joined_at
+    FROM event_players ep JOIN users u ON u.id = ep.user_id
+    WHERE ep.event_id = ? ORDER BY ep.seed ASC, ep.joined_at ASC`).bind(eventId).all();
   return result.results;
 }
 

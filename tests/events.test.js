@@ -365,3 +365,27 @@ test('custom seeding updates preview bracket, persists into live start, and reje
     seeds: [ids.p1, ids.p2, ids.p3, ids.p4],
   })).status, 409);
 });
+
+test('tournament player names reflect live account display name updates', async () => {
+  const f = await fixture();
+  const created = await (await call(f, '/api/events', 'admin', 'POST', { title: 'Rename Test', mode: 'normal' })).json();
+  const eventId = created.event.id;
+
+  await call(f, `/api/events/${eventId}/join`, 'p1', 'POST');
+  await call(f, `/api/events/${eventId}/join`, 'p2', 'POST');
+
+  // Admin renames p1
+  const renameAdmin = await call(f, `/api/admin/accounts/${ids.p1}`, 'admin', 'PATCH', {
+    role: 'user',
+    name: 'New P1 Name',
+  }, accountsRoute);
+  assert.equal(renameAdmin.status, 200);
+
+  // p2 renames self
+  const renameSelf = await call(f, '/api/account', 'p2', 'PATCH', { name: 'New P2 Name' }, accountsRoute);
+  assert.equal(renameSelf.status, 200);
+
+  const detail = await (await call(f, `/api/events/${eventId}`, 'admin')).json();
+  assert.equal(detail.players.find(p => p.userId === ids.p1).name, 'New P1 Name');
+  assert.equal(detail.players.find(p => p.userId === ids.p2).name, 'New P2 Name');
+});
