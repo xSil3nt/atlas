@@ -30,8 +30,8 @@
   margin: 0 0 .9rem;
   padding: .55rem .85rem;
   border-radius: var(--radius-sm);
-  border: 1px solid rgba(251, 191, 36, 0.35);
-  background: rgba(251, 191, 36, 0.08);
+  border: 1px solid var(--warning-border);
+  background: var(--warning-soft);
   color: var(--warning);
   font-size: .84rem;
 }
@@ -85,7 +85,7 @@
 
 .deck-library__search {
   width: 100%;
-  background: rgba(0, 0, 0, 0.35);
+  background: var(--inset-bg);
 }
 
 .deck-library__search-row select {
@@ -112,13 +112,13 @@
   padding: .55rem .7rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: rgba(18, 22, 34, 0.6);
+  background: var(--surface);
   color: var(--text);
 }
 
 .deck-library__row:hover {
   background: var(--surface2);
-  border-color: rgba(255, 255, 255, 0.16);
+  border-color: var(--border-strong);
 }
 
 .deck-library__row.is-selected {
@@ -131,7 +131,7 @@
   aspect-ratio: 5 / 7;
   border-radius: var(--card-art-radius);
   object-fit: cover;
-  background: rgba(0, 0, 0, 0.35);
+  background: var(--inset-bg);
   border: 1px solid var(--border);
   flex: none;
 }
@@ -291,7 +291,7 @@
 }
 
 .deck-library__editor-heading.is-editable:hover {
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--hover-bg);
 }
 
 .deck-library__name-input {
@@ -299,7 +299,7 @@
   min-width: 0;
   font: 600 clamp(1.25rem, 2.4vw, 1.6rem)/1.2 "Outfit", system-ui, sans-serif;
   padding: .15rem .45rem;
-  background: rgba(0, 0, 0, 0.35);
+  background: var(--inset-bg);
   border-color: var(--accent-border);
 }
 
@@ -351,8 +351,8 @@
 .deck-library__more summary:hover,
 .deck-library__more[open] summary {
   color: var(--text);
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(255, 255, 255, 0.16);
+  background: var(--hover-bg-strong);
+  border-color: var(--border-strong);
 }
 
 .deck-library__more-menu {
@@ -361,7 +361,7 @@
   top: calc(100% + 6px);
   min-width: 11.5rem;
   padding: 5px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
   background: var(--surface-solid);
   box-shadow: var(--shadow-card);
@@ -404,7 +404,7 @@
   padding: .6rem .85rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: rgba(255, 255, 255, 0.025);
+  background: var(--hover-bg);
   font-size: .85rem;
   line-height: 1.5;
   color: var(--text);
@@ -424,7 +424,7 @@
 }
 
 .deck-library__desc.is-editable:hover {
-  background: rgba(255, 255, 255, 0.045);
+  background: var(--hover-bg);
 }
 
 .deck-library__desc.is-placeholder {
@@ -465,7 +465,7 @@
   width: 100%;
   min-height: 76px;
   resize: vertical;
-  background: rgba(0, 0, 0, 0.35);
+  background: var(--inset-bg);
   border-color: var(--accent-border);
   font-size: .85rem;
   line-height: 1.5;
@@ -488,8 +488,8 @@
   gap: .6rem;
   padding: .95rem 1rem;
   border-radius: var(--radius-md);
-  border: 1px solid rgba(251, 191, 36, 0.42);
-  background: rgba(251, 191, 36, 0.08);
+  border: 1px solid var(--warning-border);
+  background: var(--warning-soft);
 }
 
 .deck-library__conflict-card strong { color: var(--warning); }
@@ -523,7 +523,7 @@
   padding: .45rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: rgba(0, 0, 0, 0.25);
+  background: var(--inset-bg-subtle);
   color: var(--text);
   font-size: .74rem;
   line-height: 1.25;

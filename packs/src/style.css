@@ -14,7 +14,7 @@
 .pack-experience .pack-progress {
   display: inline-flex; align-items: center; padding: 4px 10px;
   border: 1px solid var(--border); border-radius: var(--radius-full);
-  background: rgba(10, 12, 18, 0.78); color: var(--text);
+  background: var(--overlay-bg); color: var(--text);
   font: 600 .74rem Inter, system-ui, sans-serif; font-variant-numeric: tabular-nums;
 }
 .pack-experience #pack-progress {
@@ -28,11 +28,11 @@
 .pack-experience .results-rarity-summary { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
 .pack-experience .rarity-chip {
   padding: 3px 9px; border: 1px solid var(--border); border-radius: var(--radius-sm);
-  background: rgba(0, 0, 0, 0.3); color: var(--muted); font-size: .74rem; font-variant-numeric: tabular-nums;
+  background: var(--inset-bg); color: var(--muted); font-size: .74rem; font-variant-numeric: tabular-nums;
 }
-.pack-experience .rarity-chip[data-rarity="Peculiar"] { color: #aeb8ff; border-color: #9aa7ff55; }
-.pack-experience .rarity-chip[data-rarity="Exceptional"] { color: #f2c45e; border-color: #f2c45e55; }
-.pack-experience .rarity-chip[data-rarity="Ingenious"] { color: #d0afff; border-color: #bd8aff55; }
+.pack-experience .rarity-chip[data-rarity="Peculiar"] { color: var(--rarity-peculiar); border-color: color-mix(in srgb, var(--rarity-peculiar) 40%, transparent); }
+.pack-experience .rarity-chip[data-rarity="Exceptional"] { color: var(--rarity-exceptional); border-color: color-mix(in srgb, var(--rarity-exceptional) 40%, transparent); }
+.pack-experience .rarity-chip[data-rarity="Ingenious"] { color: var(--rarity-ingenious); border-color: color-mix(in srgb, var(--rarity-ingenious) 40%, transparent); }
 .pack-experience #primary,
 .pack-experience .results-secondary,
 .pack-experience .results-primary {
@@ -42,7 +42,7 @@
   transition: background var(--transition), border-color var(--transition);
 }
 .pack-experience .results-primary {
-  background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600;
+  background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600;
 }
 .pack-experience .results-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
 .pack-experience #primary:hover,
@@ -50,8 +50,8 @@
 .pack-experience .result-art-wrap { position: relative; }
 .pack-experience .result-qty {
   position: absolute; top: 6px; right: 6px; padding: 2px 6px;
-  border-radius: var(--radius-sm); background: rgba(10, 12, 18, 0.88); border: 1px solid rgba(255, 255, 255, 0.22);
-  color: #fff; font-size: .72rem; font-weight: 700; font-variant-numeric: tabular-nums;
+  border-radius: var(--radius-sm); background: var(--overlay-bg); border: 1px solid var(--border-strong);
+  color: var(--text); font-size: .72rem; font-weight: 700; font-variant-numeric: tabular-nums;
 }
 .pack-experience .text-button {
   border: 0; background: none; color: var(--muted); font: 500 .8rem Inter, system-ui, sans-serif;
@@ -76,12 +76,12 @@
 .pack-experience .result-card:hover img { transform: translateY(-3px); }
 .pack-experience .result-card span { display: block; margin-top: 4px; color: var(--muted); font-size: .72rem; }
 .pack-experience .result-card .card-name { margin-top: 9px; color: var(--text); font-size: .8rem; }
-.pack-experience .result-card[data-rarity="Peculiar"] .card-name { color: #aeb8ff; }
-.pack-experience .result-card[data-rarity="Exceptional"] .card-name { color: #f2c45e; }
-.pack-experience .result-card[data-rarity="Ingenious"] .card-name { color: #d0afff; }
-.pack-experience .result-card[data-rarity="Peculiar"] img { border: 1px solid #9aa7ff99; }
-.pack-experience .result-card[data-rarity="Exceptional"] img { border: 1px solid #f2c45eaa; }
-.pack-experience .result-card[data-rarity="Ingenious"] img { border: 1px solid #bd8affaa; }
+.pack-experience .result-card[data-rarity="Peculiar"] .card-name { color: var(--rarity-peculiar); }
+.pack-experience .result-card[data-rarity="Exceptional"] .card-name { color: var(--rarity-exceptional); }
+.pack-experience .result-card[data-rarity="Ingenious"] .card-name { color: var(--rarity-ingenious); }
+.pack-experience .result-card[data-rarity="Peculiar"] img { border: 1px solid color-mix(in srgb, var(--rarity-peculiar) 65%, transparent); }
+.pack-experience .result-card[data-rarity="Exceptional"] img { border: 1px solid color-mix(in srgb, var(--rarity-exceptional) 70%, transparent); }
+.pack-experience .result-card[data-rarity="Ingenious"] img { border: 1px solid color-mix(in srgb, var(--rarity-ingenious) 70%, transparent); }
 
 @media (max-width: 1024px) {
   body[data-experience="packs"] #deck-fab { bottom: 78px; }

@@ -26,7 +26,7 @@
 .hand-tester-dialog > footer {
   flex: none;
   padding: 12px var(--inset);
-  background: #171c2b;
+  background: var(--surface-solid);
   border-bottom: 1px solid var(--border);
 }
 
@@ -45,19 +45,19 @@
 
 .hand-tester-dialog > footer button:not(.atlas-primary) {
   background: transparent;
-  border-color: #40475c;
+  border-color: var(--border-strong);
 }
 
-.hand-tester-dialog > footer button:not(.atlas-primary):hover { background: #293044; }
+.hand-tester-dialog > footer button:not(.atlas-primary):hover { background: var(--hover-bg-strong); }
 .hand-tester-dialog > footer button:first-child { margin-right: auto; }
-.hand-turn { margin-left: auto; color: #c0c5ff; padding-right: 12px; border-right: 1px solid var(--border); }
+.hand-turn { margin-left: auto; color: var(--accent-hover); padding-right: 12px; border-right: 1px solid var(--border); }
 
 .hand-tester-dialog .hand-icon,
 .hand-tabs button,
 .hand-table button {
   background: transparent;
   border: none;
-  color: #b9c1d5;
+  color: var(--muted);
   padding: 0;
 }
 
@@ -69,8 +69,8 @@
 }
 
 .hand-tester-dialog .hand-icon:is(:hover, [aria-expanded=true]) {
-  background: #303856;
-  color: white;
+  background: var(--surface2);
+  color: var(--text);
 }
 
 .hand-icon svg {
@@ -142,7 +142,7 @@
 .hand-tester-dialog .hand-pile {
   position: sticky;
   top: 8px;
-  box-shadow: 2px 2px #151927, 3px 3px #636981, 5px 5px #151927, 6px 6px #474d63;
+  box-shadow: 2px 2px var(--bg), 3px 3px var(--border-strong), 5px 5px var(--bg), 6px 6px var(--border-strong);
 }
 
 .hand-pile img { filter: brightness(.8); }
@@ -151,13 +151,13 @@
   inset: 50% 0 auto;
   transform: translateY(-50%);
   padding: .45em 0;
-  background: #10131ff2;
-  color: white;
+  background: var(--overlay-bg);
+  color: var(--text);
   font-weight: 500;
 }
 
-.hand-pile small { display: block; color: #c7ccdb; }
-.hand-tester-dialog button:focus-visible { outline: 2px solid #b9beff; outline-offset: 2px; }
+.hand-pile small { display: block; color: var(--muted); }
+.hand-tester-dialog button:focus-visible { outline: 2px solid var(--accent-hover); outline-offset: 2px; }
 @media (hover:hover) and (prefers-reduced-motion:no-preference) {
   .hand-card.just-drawn { animation: hand-draw .2s ease-out; }
   @keyframes hand-draw { from { transform: translateX(12px); opacity: .4; } }
@@ -176,22 +176,22 @@
   max-height: calc(100% - 66px);
   padding: 12px 20px 16px;
   border-radius: 12px;
-  background: #1b2030;
-  border: 1px solid #ffffff26;
-  box-shadow: 0 18px 50px #0009;
+  background: var(--surface-solid);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-card);
 }
 
 .hand-odds-title { justify-content: space-between; }
 .hand-odds-title h3 { font-size: 1.15rem; margin: 0; }
 .hand-tabs { gap: 20px; border-bottom: 1px solid var(--border); }
-.hand-tabs button[aria-pressed=true] { color: #b7bdff; border-bottom: 2px solid; border-radius: 0; }
+.hand-tabs button[aria-pressed=true] { color: var(--accent-hover); border-bottom: 2px solid; border-radius: 0; }
 .hand-table { overflow: auto; }
 .hand-table table { width: 100%; border-collapse: collapse; font-size: .87rem; font-variant-numeric: tabular-nums; }
 .hand-table :is(th,td) { text-align: right; padding: 9px 4px; border-bottom: 1px solid var(--border); }
-.hand-table th { position: sticky; top: 0; background: #1b2030; padding-block: 2px; white-space: nowrap; }
-.hand-table th[aria-sort] button { color: white; }
+.hand-table th { position: sticky; top: 0; background: var(--surface-solid); padding-block: 2px; white-space: nowrap; }
+.hand-table th[aria-sort] button { color: var(--text); }
 .hand-table :is(th,td):first-child { text-align: left; }
-.hand-table td:last-child { color: #bebfff; }
+.hand-table td:last-child { color: var(--accent-hover); }
 
 @media (max-width: 850px) {
   .hand-main .hand-cards { grid-template-columns: repeat(auto-fill, minmax(min(110px, 100%), 1fr)); }

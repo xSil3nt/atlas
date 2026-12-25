@@ -61,7 +61,7 @@
 
 .card-editor-toolbar input {
   width: 100%;
-  background: rgba(0, 0, 0, 0.35);
+  background: var(--inset-bg);
 }
 
 .card-editor-organ-bar {
@@ -110,7 +110,7 @@
   gap: .65rem;
 }
 
-.card-editor-list .card-editor-select:hover { background: rgba(255, 255, 255, 0.04); }
+.card-editor-list .card-editor-select:hover { background: var(--hover-bg); }
 .card-editor-list .card-editor-select[aria-pressed="true"] {
   background: var(--surface2);
   box-shadow: inset 0 0 0 1px var(--accent-border);
@@ -193,7 +193,7 @@
   padding: .9rem;
   border: 1.5px dashed var(--border);
   border-radius: var(--radius-md);
-  background: rgba(0, 0, 0, 0.22);
+  background: var(--inset-bg-subtle);
   text-align: center;
   cursor: pointer;
   transition: border-color var(--transition), background var(--transition);
@@ -287,7 +287,7 @@
   padding: .35rem .65rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-full);
-  background: rgba(0, 0, 0, 0.25);
+  background: var(--inset-bg-subtle);
   color: var(--muted);
   font-size: .8rem;
   cursor: pointer;
