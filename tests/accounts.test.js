@@ -6,7 +6,7 @@ import { authRoute, digest, safeReturn } from '../worker/auth.js';
 import { accountsRoute } from '../worker/accounts.js';
 
 function fixture() {
-  const { sql, DB } = createMemoryD1(['0002_accounts.sql']);
+  const { sql, DB } = createMemoryD1(['0002_accounts.sql', '0011_user_themes.sql']);
   return { sql, env: { DB, APP_ORIGIN: ORIGIN, DISCORD_CLIENT_ID: 'fixture', DISCORD_CLIENT_SECRET: 'fixture' } };
 }
 
@@ -172,4 +172,71 @@ test('self deletion erases player account while guarding the last active admin',
   });
   assert.equal(lastAdminSelf.status, 409);
   assert.deepEqual({ ...sql.prepare('SELECT role, status FROM users WHERE id = ?').get(admin.id) }, { role: 'admin', status: 'active' });
+});
+
+test('account theme preference saves presets and custom palettes, validates input, and clears on delete', async () => {
+  const { sql, env } = fixture();
+  await seedAccount(sql, { id: 'a'.repeat(64), discordId: '100000000000000001', name: 'Host', role: 'admin', tokenChar: '1' });
+  const player = await seedAccount(sql, { id: 'b'.repeat(64), discordId: '200000000000000002', name: 'Player', role: 'user', tokenChar: '2' });
+
+  const presetRes = await callRoute(accountsRoute, env, '/api/account', {
+    method: 'PATCH', auth: player, body: { theme: { preset: 'dracula' } },
+  });
+  assert.equal(presetRes.status, 200);
+  const presetUser = (await presetRes.json()).user;
+  assert.equal(presetUser.name, 'Player');
+  assert.deepEqual(presetUser.theme, { preset: 'dracula' });
+
+  const meRes = await callRoute(authRoute, env, '/api/me', { auth: player });
+  assert.equal(meRes.status, 200);
+  assert.deepEqual((await meRes.json()).user.theme, { preset: 'dracula' });
+
+  const custom = {
+    bg: '#111218',
+    surface: '#1a1c26',
+    accent: '#FF8800',
+    text: '#f5f6fa',
+    muted: '#9aa0b4',
+    danger: '#f87171',
+  };
+  const customRes = await callRoute(accountsRoute, env, '/api/account', {
+    method: 'PATCH', auth: player, body: { theme: { preset: 'custom', custom } },
+  });
+  assert.equal(customRes.status, 200);
+  assert.deepEqual((await customRes.json()).user.theme, {
+    preset: 'custom',
+    custom: { ...custom, accent: '#ff8800' },
+  });
+
+  const invalidPreset = await callRoute(accountsRoute, env, '/api/account', {
+    method: 'PATCH', auth: player, body: { theme: { preset: 'nope' } },
+  });
+  assert.equal(invalidPreset.status, 400);
+
+  const invalidHex = await callRoute(accountsRoute, env, '/api/account', {
+    method: 'PATCH', auth: player, body: { theme: { preset: 'custom', custom: { ...custom, bg: 'not-hex' } } },
+  });
+  assert.equal(invalidHex.status, 400);
+
+  const emptyPatch = await callRoute(accountsRoute, env, '/api/account', {
+    method: 'PATCH', auth: player, body: {},
+  });
+  assert.equal(emptyPatch.status, 400);
+
+  const deleted = await callRoute(accountsRoute, env, '/api/account', {
+    method: 'DELETE', auth: player, body: { confirm: 'delete' },
+  });
+  assert.equal(deleted.status, 200);
+  assert.equal(sql.prepare('SELECT theme FROM users WHERE id = ?').get(player.id).theme, null);
+
+  await seedAccount(sql, { id: 'c'.repeat(64), discordId: '300000000000000003', name: 'ResetMe', role: 'user', tokenChar: '3' });
+  const resetUser = await seedAccount(sql, { id: 'd'.repeat(64), discordId: '400000000000000004', name: 'ResetUser', role: 'user', tokenChar: '4' });
+  await callRoute(accountsRoute, env, '/api/account', {
+    method: 'PATCH', auth: resetUser, body: { theme: { preset: 'nord' } },
+  });
+  const resetRes = await callRoute(accountsRoute, env, '/api/account', {
+    method: 'PATCH', auth: resetUser, body: { theme: { preset: 'atlas' } },
+  });
+  assert.equal(resetRes.status, 200);
+  assert.equal((await resetRes.json()).user.theme, null);
 });

@@ -7,7 +7,7 @@ import { decksRoute, serveDeckPreviewImage } from '../worker/decks.js';
 const userId = 'a'.repeat(64);
 
 async function fixture() {
-  const { sql, DB } = createMemoryD1(['0001_catalog.sql', '0002_accounts.sql', '0003_decks.sql', '0007_deck_previews.sql', '0008_preview_format.sql'], { foreignKeys: true });
+  const { sql, DB } = createMemoryD1(['0001_catalog.sql', '0002_accounts.sql', '0003_decks.sql', '0007_deck_previews.sql', '0008_preview_format.sql', '0011_user_themes.sql'], { foreignKeys: true });
   const auth = await seedAccount(sql, { id: userId, discordId: '111111111111111111', name: 'Player', tokenChar: 'b' });
   const env = { DB, APP_ORIGIN: ORIGIN };
   const call = (path, { signed = true, ...options } = {}) => callRoute(decksRoute, env, path, {

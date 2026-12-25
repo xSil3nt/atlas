@@ -85,7 +85,7 @@ export async function session(request, env) {
   const token = readCookie(request, env, 'session');
   if (!token) return null;
   const hash = await digest(token);
-  const user = await env.DB.prepare(`SELECT u.id, u.display_name, u.avatar, u.role
+  const user = await env.DB.prepare(`SELECT u.id, u.display_name, u.avatar, u.role, u.theme
     FROM sessions s JOIN users u ON u.id = s.user_id
     WHERE s.token_hash = ? AND s.expires_at > unixepoch() AND u.status = 'active'`).bind(hash).first();
   if (!user) return null;
@@ -105,8 +105,23 @@ export async function requireUser(request, env, { admin = false, write = false }
   return user;
 }
 
+function parseStoredTheme(value) {
+  if (!value || typeof value !== 'string') return null;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return null;
+  }
+}
+
 export function publicProfile(user) {
-  return { id: user.id, name: user.display_name, avatar: user.avatar, role: user.role };
+  return {
+    id: user.id,
+    name: user.display_name,
+    avatar: user.avatar,
+    role: user.role,
+    theme: parseStoredTheme(user.theme),
+  };
 }
 
 async function begin(request, env, url) {

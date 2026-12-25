@@ -40,6 +40,7 @@ async function fixture() {
   const { sql, DB } = createMemoryD1([
     '0001_catalog.sql',
     '0002_accounts.sql',
+    '0011_user_themes.sql',
     '0003_decks.sql',
     '0004_card_editor.sql',
     '0005_card_paths.sql',

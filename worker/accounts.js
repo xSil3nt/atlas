@@ -1,16 +1,33 @@
 import { bodyJson, publicProfile, randomToken, requireUser } from './auth.js';
 import { HttpError, json } from './http.js';
+import { validateThemePreference } from '../shared/themes.js';
 
 export async function accountsRoute(request, env, url) {
   const path = url.pathname;
   if (path === '/api/account' && request.method === 'PATCH') {
     const user = await requireUser(request, env, { write: true });
     const body = await bodyJson(request);
-    const name = typeof body.name === 'string' ? body.name.trim() : '';
-    if (!name || name.length > 80) throw new HttpError(400, 'Enter a name of up to 80 characters.');
-    const result = await env.DB.prepare(`UPDATE users SET display_name = ? WHERE id = ? AND status = 'active'
-      RETURNING id, display_name, avatar, role`)
-      .bind(name, user.id).first();
+    const hasName = Object.hasOwn(body, 'name');
+    const hasTheme = Object.hasOwn(body, 'theme');
+    if (!hasName && !hasTheme) throw new HttpError(400, 'Provide a profile change to save.');
+    const sets = [];
+    const params = [];
+    if (hasName) {
+      const name = typeof body.name === 'string' ? body.name.trim() : '';
+      if (!name || name.length > 80) throw new HttpError(400, 'Enter a name of up to 80 characters.');
+      sets.push('display_name = ?');
+      params.push(name);
+    }
+    if (hasTheme) {
+      const check = validateThemePreference(body.theme);
+      if (!check.ok) throw new HttpError(400, check.error);
+      sets.push('theme = ?');
+      params.push(check.value ? JSON.stringify(check.value) : null);
+    }
+    params.push(user.id);
+    const result = await env.DB.prepare(`UPDATE users SET ${sets.join(', ')} WHERE id = ? AND status = 'active'
+      RETURNING id, display_name, avatar, role, theme`)
+      .bind(...params).first();
     if (!result) throw new HttpError(401, 'Sign in again.');
     return json({ user: publicProfile(result) });
   }
@@ -36,7 +53,7 @@ export async function accountsRoute(request, env, url) {
     try {
       await env.DB.batch([
         env.DB.prepare(`UPDATE users SET discord_id = NULL, display_name = 'Deleted player', avatar = NULL,
-          role = 'user', status = 'deleted' WHERE id = ? AND status = 'active'`).bind(user.id),
+          theme = NULL, role = 'user', status = 'deleted' WHERE id = ? AND status = 'active'`).bind(user.id),
         env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id),
       ]);
       return json({ user: null });
@@ -101,7 +118,7 @@ export async function accountsRoute(request, env, url) {
           WHERE target.id = ? AND target.status = 'active' AND actor.role = 'admin' AND actor.status = 'active'`)
           .bind(operation, admin.id, reason, admin.id, target),
         env.DB.prepare(`UPDATE users SET discord_id = NULL, display_name = 'Deleted player', avatar = NULL,
-          role = 'user', status = 'deleted'
+          theme = NULL, role = 'user', status = 'deleted'
           WHERE id = ? AND status = 'active' AND EXISTS (SELECT 1 FROM audit WHERE id = ?)`).bind(target, operation),
         env.DB.prepare(`DELETE FROM sessions WHERE user_id = ?
           AND EXISTS (SELECT 1 FROM audit WHERE id = ?)`).bind(target, operation),

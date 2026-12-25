@@ -51,7 +51,7 @@ test('staging mode cannot run at the production origin', async () => {
 });
 
 test('rehearsal mode guards production cards repo and production mode syncs live catalog', async () => {
-  const { DB } = createMemoryD1(['0001_catalog.sql', '0002_accounts.sql']);
+  const { DB } = createMemoryD1(['0001_catalog.sql', '0002_accounts.sql', '0011_user_themes.sql']);
   const raw = JSON.parse(readFileSync(new URL('./fixtures/cards-metadata.json', import.meta.url), 'utf8'));
   const liveSha = 'f'.repeat(40);
   const rehearsalEnv = {

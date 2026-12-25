@@ -18,7 +18,7 @@ test('card editor commits attribute author from the admin account and optional G
   const discordId = '100000000000000001';
 
   async function runCommitCase(operationId, extraEnv, artistSuffix, linked = false) {
-    const { sql, DB } = createMemoryD1(['0001_catalog.sql', '0002_accounts.sql', '0004_card_editor.sql', '0005_card_paths.sql', '0009_github_links.sql']);
+    const { sql, DB } = createMemoryD1(['0001_catalog.sql', '0002_accounts.sql', '0004_card_editor.sql', '0005_card_paths.sql', '0009_github_links.sql', '0011_user_themes.sql']);
     const auth = await seedAccount(sql, { id: actor, discordId, name: 'Nemesystroid', role: 'admin', token: sessionToken });
     if (linked) sql.prepare('INSERT INTO github_links VALUES (?, ?, ?)').run(actor, 12345, 'Silent');
 
