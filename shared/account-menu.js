@@ -1,7 +1,9 @@
 import { isAdminUser } from './dom.js';
+import { onThemeCommit, setThemePreference } from './theme-engine.js';
 
 let account = null;
 let signout;
+let themeSyncTimer = null;
 
 export function setSignoutHandler(handler) { signout = handler; }
 
@@ -117,6 +119,22 @@ async function mountAccount() {
   } catch {
     return;
   }
+  if (account?.user?.theme) {
+    setThemePreference(account.user.theme, { persist: true, notify: false });
+  }
+  onThemeCommit(pref => {
+    if (!account?.user) return;
+    clearTimeout(themeSyncTimer);
+    themeSyncTimer = setTimeout(async () => {
+      if (!account?.user) return;
+      try {
+        const result = await accountRequest('/api/account', { method: 'PATCH', body: { theme: pref } });
+        if (result?.user && account) account.user = result.user;
+      } catch (error) {
+        console.warn('Could not sync theme preference.', error);
+      }
+    }, 500);
+  });
   button.hidden = false;
   render();
   async function loadGithub() {
