@@ -20,7 +20,6 @@ export function mountAdminAccounts(root, request = accountRequest) {
   let filterKind = 'all';
   const openEditors = new Set();
   const openDeletes = new Set();
-  const openAudits = new Set();
 
   root.replaceChildren();
   root.classList.add('atlas-panel', 'admin-accounts');
@@ -99,40 +98,6 @@ export function mountAdminAccounts(root, request = accountRequest) {
       }));
     }
 
-    controls.append(el('button', {
-      type: 'button',
-      className: 'atlas-ghost',
-      text: openAudits.has(user.id) ? 'Hide audit' : 'View audit',
-      onClick: async () => {
-        if (openAudits.has(user.id)) {
-          openAudits.delete(user.id);
-          replaceRow();
-          return;
-        }
-        openAudits.add(user.id);
-        replaceRow();
-        const audit = row.querySelector('.admin-account-audit');
-        audit.textContent = 'Loading audit…';
-        try {
-          const result = await request(`/api/admin/account-audit?account=${encodeURIComponent(user.id)}`);
-          if (stopped || !audit.isConnected) return;
-          audit.replaceChildren();
-          if (!result.entries?.length) audit.append(el('p', { text: 'No access changes.' }));
-          for (const entry of result.entries || []) {
-            const info = typeof entry.details === 'string' ? JSON.parse(entry.details) : entry.details;
-            const date = entry.created_at ? new Date(entry.created_at * 1000).toLocaleString() : '';
-            audit.append(el('div', { className: 'admin-account-audit-item' }, [
-              date ? el('small', { text: date }) : null,
-              pill(info.role === 'admin' ? 'Admin' : 'User', info.role === 'admin' ? 'accent' : 'muted'),
-              info.name && info.previousName !== info.name ? el('span', { text: `Name: ${info.previousName} → ${info.name}` }) : null,
-              info.reason ? el('span', { text: info.reason }) : null,
-            ]));
-          }
-        } catch (error) {
-          if (audit.isConnected) audit.textContent = error.message;
-        }
-      },
-    }));
     row.append(summary, controls);
 
     if (openEditors.has(user.id)) {
@@ -185,7 +150,6 @@ export function mountAdminAccounts(root, request = accountRequest) {
             });
             openDeletes.delete(user.id);
             openEditors.delete(user.id);
-            openAudits.delete(user.id);
             setStatus('Account deleted.');
             await load(false);
           } catch (error) {
@@ -202,7 +166,6 @@ export function mountAdminAccounts(root, request = accountRequest) {
       row.append(box);
     }
 
-    if (openAudits.has(user.id)) row.append(el('div', { className: 'admin-account-audit', text: 'Loading audit…' }));
     return row;
   }
 
@@ -250,5 +213,9 @@ export function mountAdminAccounts(root, request = accountRequest) {
 
   search.addEventListener('input', renderList);
   load(false);
-  return () => { stopped = true; root.replaceChildren(); };
+  return () => {
+    stopped = true;
+    root.classList.remove('atlas-panel', 'admin-accounts');
+    root.replaceChildren();
+  };
 }

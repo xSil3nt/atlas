@@ -216,7 +216,7 @@ body > header:has(#atlas-menu[open]) { z-index: 95; }
 }
 
 /* Give multi-column workspaces more room without stretching reading pages. */
-.atlas-panel:is(.card-editor, .deck-library, .event-dashboard) {
+.atlas-panel:is(.card-editor, .deck-library, .event-dashboard, .admin-accounts) {
   width: min(100%, 88rem);
 }
 
@@ -937,7 +937,6 @@ body > header:has(#atlas-menu[open]) { z-index: 95; }
 .atlas-deck-diff[data-sign="pos"] { background: var(--success-soft); color: var(--success); }
 .atlas-deck-diff[data-sign="neg"] { background: var(--danger-soft); color: var(--danger); }
 
-.atlas-panel.admin-accounts { max-width: 54rem; }
 .admin-accounts-header {
   display: flex;
   flex-wrap: wrap;
@@ -998,7 +997,7 @@ body > header:has(#atlas-menu[open]) { z-index: 95; }
 .admin-account-meta { font-size: .8rem; color: var(--muted); }
 .admin-account-details { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: .3rem 1rem; color: var(--muted); font-size: .78rem; }
 .admin-account-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
-.admin-account-edit, .admin-account-audit, .admin-account-delete {
+.admin-account-edit, .admin-account-delete {
   grid-column: 1 / -1;
   margin-top: .25rem;
   padding: .85rem 0 0;
@@ -1014,16 +1013,6 @@ body > header:has(#atlas-menu[open]) { z-index: 95; }
 .admin-account-delete { display: grid; gap: .6rem; font-size: .84rem; }
 .admin-account-delete p { margin: 0; color: var(--muted); }
 .admin-account-delete-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
-.admin-account-audit { display: grid; gap: .45rem; font-size: .82rem; }
-.admin-account-audit-item {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: .4rem .6rem;
-  padding-block: .35rem;
-  border-top: 1px solid var(--border);
-}
-.admin-account-audit-item:first-child { border-top: 0; padding-top: 0; }
 
 body[data-atlas-page] #layout,
 body[data-atlas-page] #atlas-modes,

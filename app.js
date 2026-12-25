@@ -1849,6 +1849,7 @@ function enterTournamentMode({ event, me }) {
   destroyAtlasPage?.();
   destroyAtlasPage = null;
   const page = document.getElementById('atlas-page');
+  page.className = '';
   page.replaceChildren();
   page.hidden = true;
   delete document.body.dataset.atlasPage;
@@ -2031,6 +2032,7 @@ function renderCurrentRoute(catalog) {
   destroyAtlasPage?.();
   destroyAtlasPage = null;
   const page = document.getElementById('atlas-page');
+  page.className = '';
   page.replaceChildren();
   closeDeckDrawer();
   hidePreview();
