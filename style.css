@@ -115,6 +115,9 @@ body > header {
   z-index: 50;
 }
 
+.header-brand img { display: block; }
+:root[data-theme-scheme="light"] .header-brand img { filter: invert(1); }
+
 .header-brand {
   display: flex;
   flex-direction: column;

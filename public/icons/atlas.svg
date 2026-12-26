@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" fill="white">
+  <title>Lifestitchr Atlas</title>
+  <g id="half">
+    <path d="M205 68 309 38Q425 351 487 592L512 590V666Q478 651 467 613L412 425Q342 310 205 365Q158 424 277 533L422 668Q493 728 512 764V985H486Q489 805 395 714L180 530C26 393 52 270 201 261Q284 253 326 264Q283 157 205 68Z"/>
+    <path d="M92 659 397 384M205 818 412 440" fill="none" stroke="white" stroke-width="38" stroke-linecap="round"/>
+    <path d="M313 908 432 480" stroke="white" stroke-width="24" stroke-linecap="round"/>
+    <circle cx="92" cy="659" r="43"/>
+    <circle cx="205" cy="818" r="36"/>
+    <circle cx="313" cy="908" r="31"/>
+  </g>
+  <use href="#half" transform="translate(1024 0) scale(-1 1)"/>
+  <path d="M476 610Q476 582 512 582T548 610Q548 645 512 666Q476 645 476 610"/>
+</svg>
