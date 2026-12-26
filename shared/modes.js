@@ -25,18 +25,14 @@ export function modeLabel(mode) {
   return MODE_DETAILS.find(item => item.id === mode)?.name ?? mode;
 }
 
-export function legacyMode(pathname) {
-  const path = pathname.replace(/\/$/, '').replace(/\.html$/, '');
-  if (['/packs', '/packs/index'].includes(path)) return 'pack';
-  return path === '/anarchy' ? 'anarchy' : null;
-}
-
-export function resolveModeUrl(url) {
-  const legacy = legacyMode(url.pathname);
-  const query = url.searchParams.get('mode');
-  return {
-    legacy: legacy !== null,
-    mode: url.hash === '#packs' ? 'pack' : MODE_IDS.includes(query) ? query : legacy,
-    openPacks: url.hash === '#packs' || legacy === 'pack',
-  };
+// Only deck links need the mode implied by the old page path.
+export function shareMode(url) {
+  if (!url.searchParams.has('deck') && !url.searchParams.has('res')) return null;
+  const path = url.pathname.replace(/\/$/, '').replace(/\.html$/, '');
+  if (!['', '/packs', '/packs/index', '/anarchy'].includes(path)) return null;
+  if (url.hash === '#packs') return 'pack';
+  const mode = url.searchParams.get('mode');
+  if (MODE_IDS.includes(mode)) return mode;
+  if (path.startsWith('/packs')) return 'pack';
+  return path === '/anarchy' ? 'anarchy' : 'normal';
 }

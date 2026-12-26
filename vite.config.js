@@ -1,7 +1,4 @@
 import { defineConfig } from 'vite';
-import { resolve } from 'node:path';
-import { cpSync } from 'node:fs';
-import { legacyMode } from './shared/modes.js';
 import { buildCardCatalog, MAX_ATLAS_UPLOAD_BYTES } from './shared/catalog.js';
 import { repoUrl } from './shared/cards-source.js';
 import { uploadAtlas } from './worker/upload.js';
@@ -83,11 +80,6 @@ async function handleAtlasUpload(req, res) {
 function localApi() {
   const middleware = (req, res, next) => {
     const path = req.url.split('?')[0];
-    if (legacyMode(path) !== null) {
-      req.url = '/index.html' + req.url.slice(path.length);
-      next();
-      return;
-    }
     const handler = { '/api/cards': handleCards, '/api/atlas-upload': handleAtlasUpload }[path];
     if (!handler) return next();
     Promise.resolve(handler(req, res)).catch(() => sendJson(res, 500, { error: 'Local API failed' }));
@@ -99,21 +91,4 @@ function localApi() {
   };
 }
 
-export default defineConfig({
-  root: import.meta.dirname,
-  appType: 'spa',
-  plugins: [
-    localApi(),
-    {
-      name: 'atlas-token-assets',
-      closeBundle() {
-        cpSync(resolve(import.meta.dirname, 'tokens'), resolve(import.meta.dirname, 'dist/tokens'), { recursive: true });
-      },
-    },
-  ],
-  build: {
-    rollupOptions: {
-      input: resolve(import.meta.dirname, 'index.html'),
-    },
-  },
-});
+export default defineConfig({ plugins: [localApi()] });

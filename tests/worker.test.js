@@ -1,3 +1,4 @@
+import { shareMode } from '../shared/modes.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../worker/index.js';
@@ -37,9 +38,9 @@ test('identical sheets reuse hosted uploads, including concurrent requests, and 
   assert.equal(replaced.url, 'https://i.ibb.co/sheet3/atlas.png');
 });
 
-test('legacy routes, share links, and event routes use the Atlas entry while retired APIs return JSON 404', async () => {
+test('old and new share links and event routes use the Atlas entry while retired APIs return JSON 404', async () => {
   const env = { APP_ORIGIN: origin, ASSETS: { fetch: request => new Response(new URL(request.url).pathname) } };
-  for (const path of ['/packs?mode=normal', '/packs/index.html', '/anarchy', '/anarchy.html', '/share?mode=normal&name=My+Deck', '/events', `/events/${'a'.repeat(64)}`]) {
+  for (const path of ['/packs?deck=abc', '/packs/index.html?res=abc', '/anarchy?res=abc', '/anarchy.html?deck=abc', '/share?mode=normal&name=My+Deck', '/events', `/events/${'a'.repeat(64)}`]) {
     const response = await worker.fetch(new Request(origin + path), env);
     assert.equal(await response.text(), '/');
   }
@@ -190,4 +191,12 @@ test('Worker uploads stateless share previews via POST /api/share-preview and se
 
   const badMethod = await worker.fetch(new Request(`${origin}/og/card/${payload.id}.jpg`, { method: 'POST' }), env);
   assert.equal(badMethod.status, 405);
+});
+
+test('only old share URLs inherit a mode from the page path', () => {
+  for (const [path, mode] of [['/packs', null], ['/anarchy', null], ['/#packs', null],
+    ['/packs/index.html?deck=x', 'pack'], ['/anarchy.html?res=x', 'anarchy'],
+    ['/?deck=x#packs', 'pack'], ['/?res=x', 'normal'], ['/packs?mode=normal&deck=x', 'normal']]) {
+    assert.equal(shareMode(new URL(path, origin)), mode);
+  }
 });

@@ -4,7 +4,7 @@ import { availableSortsForMode, CARD_SORTS, CARD_SORT_DIRECTIONS, DEFAULT_DESCEN
 import { DECK_GROUP_MODES, groupDeckEntries } from './shared/deck-groups.js';
 const mdiGraveStone = "M10,2H14C17.31,2 19,4.69 19,8V18.66C16.88,17.63 15.07,17 12,17C8.93,17 7.12,17.63 5,18.66V8C5,4.69 6.69,2 10,2M8,8V9.5H16V8H8M9,12V13.5H15V12H9M3,22V21.31C5.66,19.62 13.23,15.84 21,21.25V22H3Z";
 const mdiLightningBolt = "M11 15H6L13 1V9H18L11 23V15Z";
-import { resolveModeUrl } from './shared/modes.js';
+import { MODE_IDS, shareMode } from './shared/modes.js';
 import { mountModeMenu } from './shared/mode-menu.js';
 import { STARTER_DECKS } from './shared/starter-decks.js';
 import { MODES, MAX_LIMITED_PACKS, STORAGE_KEY, identity, readState, limitDeck, grant, availableCopies } from './shared/inventory.js';
@@ -38,23 +38,21 @@ let deckDrawerOpen = false;
 
 const modesEnabled = !!document.getElementById('atlas-modes');
 const entryUrl = new URL(location.href);
-const entry = resolveModeUrl(entryUrl);
-if ((entry.legacy || entryUrl.pathname === '/') && (entryUrl.searchParams.has('deck') || entryUrl.searchParams.has('res'))) {
+const queryMode = entryUrl.searchParams.get('mode');
+const entryMode = MODE_IDS.includes(queryMode) ? queryMode : null;
+const linkedMode = shareMode(entryUrl);
+if (linkedMode) {
   const shareUrl = new URL('/share', location.origin);
-  shareUrl.searchParams.set('mode', entry.mode || entryUrl.searchParams.get('mode') || 'normal');
+  shareUrl.searchParams.set('mode', linkedMode);
   for (const key of ['deck', 'res', 'name', 'desc']) {
     const val = entryUrl.searchParams.get(key);
     if (val !== null) shareUrl.searchParams.set(key, val);
   }
   history.replaceState(null, '', shareUrl.pathname + shareUrl.search);
   syncHeaderRouteState('/share');
-} else if (entry.legacy) {
-  const url = new URL(location.href); url.pathname = '/'; url.searchParams.set('mode', entry.mode);
-  if (entry.openPacks) url.hash = 'packs';
-  history.replaceState(null, '', url.pathname + url.search + url.hash);
 }
 const modeMenu = mountModeMenu(document.getElementById('atlas-modes'), next => setMode(next));
-let mode = entry.mode || 'normal', inventory = {}, packsOpened = 0, savedDecks = {normal: {}, pack: {}}, storageWarning = false, persistenceAvailable = true;
+let mode = entryMode || 'normal', inventory = {}, packsOpened = 0, savedDecks = {normal: {}, pack: {}}, storageWarning = false, persistenceAvailable = true;
 let workingStorageKey = STORAGE_KEY, deckLibrary, openingDeck = false, cardsByPath = new Map();
 let tournamentContext = null, packsControllerSourceId = null;
 let cardSort = mode === 'pack' ? "amount" : "resource";
@@ -489,9 +487,9 @@ async function loadCards() {
   if (modesEnabled) {
     await accountReady;
     restoreWorkingState(atlasAccount());
-    if (!document.body.dataset.atlasPage && entry.mode) {
+    if (!document.body.dataset.atlasPage && entryMode) {
       const prevMode = mode;
-      mode = entry.mode;
+      mode = entryMode;
       syncSortForMode(prevMode, mode);
     }
     restoreDeck(savedDecks[mode]); renderMode();
@@ -519,7 +517,6 @@ async function showPacks() {
   if (packsOpened >= maxLimitedPacks()) { switchTab(activeTab); return; }
   closeDeckDrawer(); modeMenu.close(); hidePreview(); hoveredCard=null;
   setPacksVisible(true);
-  if(location.hash!=='#packs')history.replaceState(null,'',location.pathname+location.search+'#packs');
   const nextPackFn = tournamentContext?.mode === 'pack' ? tournamentContext.openPack : null;
   const sourceId = tournamentContext?.mode === 'pack' ? tournamentContext.eventId : null;
   const packOptions = {
@@ -754,7 +751,6 @@ function loadStarterDeck(deckName) {
 function switchTab(tab) {
   const returning = packsActive && tab === activeTab;
   if(document.getElementById('packs-view'))setPacksVisible(false);
-  if(location.hash==='#packs')history.replaceState(null,'',location.pathname+location.search);
   if(returning)return;
 
   activeTab = tab;
@@ -2222,7 +2218,6 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById('tournament-exit')?.addEventListener('click', () => exitTournamentMode({ navigateBack: true }));
 
   document.getElementById('save-current-deck').addEventListener('click', () => deckLibrary?.showSave());
-  if(location.hash==='#packs' && document.getElementById('packs-view'))showPacks();
 
   document.querySelectorAll(".nav-tab[data-tab]").forEach(btn => {
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
@@ -2230,11 +2225,6 @@ document.addEventListener("DOMContentLoaded", () => {
 
   document.querySelector('.packs-link')?.addEventListener('click', event => {
     event.preventDefault(); showPacks();
-  });
-  window.addEventListener('hashchange',()=>{
-    if(!document.getElementById('packs-view'))return;
-    if(location.hash==='#packs')showPacks();
-    else if(packsActive)switchTab(activeTab);
   });
 
   document.querySelectorAll('.starter-deck-option').forEach(button => button.addEventListener('click', () => loadStarterDeck(button.dataset.deck)));

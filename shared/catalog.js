@@ -4,20 +4,8 @@ export const MAX_ATLAS_UPLOAD_BYTES = 4_400_000;
 
 const CORPSE_TYPES = { 'Common Corpse': 'common', 'Peculiar Corpse': 'peculiar' };
 
-function legacyCard(card) {
-  if (typeof card?.path !== 'string') return card;
-  const [group, subtype] = card.path.split('/');
-  const corpse = group === 'Resource';
-  return {
-    ...card,
-    deck: corpse ? 'corpse' : 'main',
-    group,
-    ...(corpse ? { type: subtype === 'Peculiar' ? 'Peculiar Corpse' : 'Common Corpse' } : {}),
-  };
-}
-
 export function buildCardCatalog(metadata, imageUrl) {
-  const cards = Array.isArray(metadata) ? metadata.map(legacyCard) : metadata?.cards;
+  const cards = metadata?.cards;
   if (!Array.isArray(cards)) throw new Error('metadata must contain a cards array');
 
   const decks = Object.fromEntries(MAIN_GROUPS.map(group => [group, []]));

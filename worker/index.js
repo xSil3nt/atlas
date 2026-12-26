@@ -1,4 +1,4 @@
-import { legacyMode } from '../shared/modes.js';
+import { shareMode } from '../shared/modes.js';
 import { identity } from '../shared/inventory.js';
 import { cards, eventArtworkUrl, latestCatalogRecord, liveEditingEnabled } from './catalog.js';
 import { uploadAtlas } from './upload.js';
@@ -91,7 +91,7 @@ export default {
         if (env.APP_ORIGIN && url.origin !== env.APP_ORIGIN) throw new HttpError(404, 'Not found.');
         return await serveSharePreviewImage(request, env, ctx, ogCard[1]);
       }
-      if (legacyMode(path) || path === '/share' || path.startsWith('/share/') || path === '/events' || path.startsWith('/events/')) {
+      if (shareMode(url) || path === '/share' || path.startsWith('/share/') || path === '/events' || path.startsWith('/events/')) {
         const html = await env.ASSETS.fetch(new Request(new URL('/', url), request));
         const shared = /^\/share\/([a-f0-9]{64})$/.exec(path);
         if (shared && request.method === 'GET' && url.origin === env.APP_ORIGIN) {
