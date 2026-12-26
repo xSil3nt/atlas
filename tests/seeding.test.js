@@ -90,7 +90,7 @@ test('buildOptimisticSeedDetail renumbers seeds, updates me.seed, and shifts pre
     event: { id: 'evt1', status: 'open' },
     players,
     me: { userId: 'p3', seed: 3 },
-    matches: initialBracket.matches.map(m => ({ ...m, isPreview: true })),
+    matches: initialBracket.matches,
     placements: initialBracket.placements,
     championId: initialBracket.championId,
   };
@@ -103,7 +103,6 @@ test('buildOptimisticSeedDetail renumbers seeds, updates me.seed, and shifts pre
 
   const w1_1 = updated.matches.find(m => m.matchId === 'W1-1');
   const w1_2 = updated.matches.find(m => m.matchId === 'W1-2');
-  assert.equal(w1_1.isPreview, true);
   assert.equal(w1_1.status, 'bye');
   assert.equal(w1_1.player1Id, 'p3');
   assert.equal(w1_1.winnerId, 'p3');

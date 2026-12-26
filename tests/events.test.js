@@ -96,7 +96,6 @@ test('full Constructed tournament lifecycle: create, join, seed, submit decks, s
   assert.equal(p2ViewOpen.players.find(p => p.userId === ids.p1).deck, null);
   assert.ok(p2ViewOpen.players.find(p => p.userId === ids.p2).deck);
   assert.equal(p2ViewOpen.matches.length, 7);
-  assert.equal(p2ViewOpen.matches[0].isPreview, true);
 
   // Admin reorders seeds, shuffles, kicks p4, and p4 rejoins
   const reorder = await call(f, `/api/events/${eventId}`, 'admin', 'PATCH', { seeds: [ids.p4, ids.p3, ids.p2, ids.p1] });
@@ -356,7 +355,6 @@ test('custom seeding updates preview bracket, persists into live start, and reje
     [ids.p1, 3],
     [ids.p3, 4],
   ]);
-  assert.equal(patchedData.matches.find(m => m.matchId === 'W1-1').isPreview, true);
   assert.equal(patchedData.matches.find(m => m.matchId === 'W1-1').player1Id, ids.p4);
   assert.equal(patchedData.matches.find(m => m.matchId === 'W1-1').player2Id, ids.p3);
   assert.equal(patchedData.matches.find(m => m.matchId === 'W1-2').player1Id, ids.p2);

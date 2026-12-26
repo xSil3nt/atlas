@@ -99,7 +99,7 @@ export function buildOptimisticSeedDetail(detail, nextIds) {
     ...detail,
     players,
     me,
-    matches: preview.matches.map(match => ({ ...match, isPreview: true })),
+    matches: preview.matches,
     placements: preview.placements,
     championId: preview.championId,
   };

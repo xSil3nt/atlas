@@ -73,14 +73,10 @@ function presentEvent(row, now = Math.floor(Date.now() / 1000)) {
     publicDecks: Boolean(row.public_decks),
     status: row.status,
     signupsClosed: isSignupsClosed(row, now),
-    manualSignupsClosed: Boolean(row.signups_closed),
     signupClosesAt: row.signup_closes_at,
     hostName: row.host_name ?? 'Admin',
     playerCount: row.player_count ?? undefined,
     createdAt: row.created_at,
-    startedAt: row.started_at,
-    completedAt: row.completed_at,
-    updatedAt: row.updated_at,
   };
 }
 
@@ -89,23 +85,29 @@ async function getEventRow(env, eventId) {
     FROM events e JOIN users u ON u.id = e.created_by WHERE e.id = ?`).bind(eventId).first();
 }
 
-async function getPlayerRows(env, eventId) {
-  const result = await env.DB.prepare(`SELECT ep.event_id, ep.user_id, u.display_name, ep.seed, ep.deck,
-    ep.deck_submitted_at, ep.packs, ep.packs_opened, ep.joined_at
+async function getRoster(env, eventId) {
+  const result = await env.DB.prepare(`SELECT user_id, seed, deck_submitted_at FROM event_players
+    WHERE event_id = ? ORDER BY seed, joined_at`).bind(eventId).all();
+  return result.results;
+}
+
+async function getPlayerRows(env, eventId, viewerId = null) {
+  const result = await env.DB.prepare(`SELECT ep.user_id, u.display_name, ep.seed, ep.deck,
+    ep.deck_submitted_at, ep.packs_opened, CASE WHEN ep.user_id = ? THEN ep.packs END AS packs
     FROM event_players ep JOIN users u ON u.id = ep.user_id
-    WHERE ep.event_id = ? ORDER BY ep.seed ASC, ep.joined_at ASC`).bind(eventId).all();
+    WHERE ep.event_id = ? ORDER BY ep.seed ASC, ep.joined_at ASC`).bind(viewerId, eventId).all();
   return result.results;
 }
 
 async function getMatchRows(env, eventId) {
-  const result = await env.DB.prepare(`SELECT event_id, match_id, bracket, round, position,
+  const result = await env.DB.prepare(`SELECT match_id,
     player1_id, player2_id, p1_pick, p2_pick, winner_id, status
     FROM event_matches WHERE event_id = ?`).bind(eventId).all();
   return result.results;
 }
 
 async function recompactSeeds(env, eventId, orderedUserIds = null) {
-  const ids = orderedUserIds ?? (await getPlayerRows(env, eventId)).map(row => row.user_id);
+  const ids = orderedUserIds ?? (await getRoster(env, eventId)).map(row => row.user_id);
   if (!ids.length) return;
   await env.DB.batch([
     ...ids.map((userId, index) => env.DB.prepare(
@@ -117,10 +119,6 @@ async function recompactSeeds(env, eventId, orderedUserIds = null) {
 
 function matchMapFromRows(rows) {
   return new Map(rows.map(row => [row.match_id, {
-    matchId: row.match_id,
-    bracket: row.bracket,
-    round: row.round,
-    position: row.position,
     player1Id: row.player1_id,
     player2Id: row.player2_id,
     p1Pick: row.p1_pick,
@@ -133,7 +131,7 @@ function matchMapFromRows(rows) {
 async function buildDetailPayload(env, eventId, user) {
   const eventRow = await getEventRow(env, eventId);
   if (!eventRow) throw new HttpError(404, 'Tournament not found.');
-  const playerRows = await getPlayerRows(env, eventId);
+  const playerRows = await getPlayerRows(env, eventId, user?.id);
   const clock = Math.floor(Date.now() / 1000);
   const isAdmin = user?.role === 'admin';
   const viewerRow = user ? playerRows.find(row => row.user_id === user.id) ?? null : null;
@@ -147,7 +145,6 @@ async function buildDetailPayload(env, eventId, user) {
     name: row.display_name,
     seed: row.seed,
     hasDeck: Boolean(row.deck),
-    deckSubmittedAt: row.deck_submitted_at,
     ...(eventRow.mode === 'pack' ? { packsOpened: row.packs_opened } : {}),
     deck: row.deck && (showDecks || row === viewerRow) ? JSON.parse(row.deck) : null,
   }));
@@ -159,11 +156,8 @@ async function buildDetailPayload(env, eventId, user) {
       userId: viewerRow.user_id,
       seed: viewerRow.seed,
       hasDeck: Boolean(viewerRow.deck),
-      deck: viewerRow.deck ? JSON.parse(viewerRow.deck) : null,
-      deckSubmittedAt: viewerRow.deck_submitted_at,
-      locked: eventRow.mode === 'pack' ? Boolean(viewerRow.deck_submitted_at) : eventRow.status !== 'open',
+      deck: players.find(player => player.userId === viewerRow.user_id).deck,
       packsOpened: viewerRow.packs_opened,
-      packCount: eventRow.pack_count,
       inventory: packs ? inventoryFromPacks(packs, viewerRow.packs_opened) : {},
     };
   }
@@ -171,11 +165,7 @@ async function buildDetailPayload(env, eventId, user) {
   const bracketInput = playerRows.map(row => ({ userId: row.user_id, seed: row.seed }));
   let bracket;
   if (eventRow.status === 'open') {
-    const preview = buildDoubleElimBracket(bracketInput);
-    bracket = {
-      ...preview,
-      matches: preview.matches.map(match => ({ ...match, isPreview: true })),
-    };
+    bracket = buildDoubleElimBracket(bracketInput);
   } else {
     const matchRows = await getMatchRows(env, eventId);
     bracket = recomputeBracket(bracketInput, matchMapFromRows(matchRows));
@@ -407,7 +397,7 @@ async function updateEvent(request, env, eventId) {
   }
 
   if (body.shuffle === true) {
-    const ids = (await getPlayerRows(env, eventId)).map(row => row.user_id);
+    const ids = (await getRoster(env, eventId)).map(row => row.user_id);
     for (let i = ids.length - 1; i > 0; i -= 1) {
       const j = Math.floor(randomFraction() * (i + 1));
       [ids[i], ids[j]] = [ids[j], ids[i]];
@@ -416,7 +406,7 @@ async function updateEvent(request, env, eventId) {
   }
 
   if (Array.isArray(body.seeds)) {
-    const current = (await getPlayerRows(env, eventId)).map(row => row.user_id);
+    const current = (await getRoster(env, eventId)).map(row => row.user_id);
     const currentSet = new Set(current);
     const nextSet = new Set(body.seeds);
     if (body.seeds.length !== current.length || nextSet.size !== currentSet.size
@@ -434,7 +424,7 @@ async function startEvent(request, env, eventId) {
   const eventRow = await getEventRow(env, eventId);
   if (!eventRow) throw new HttpError(404, 'Tournament not found.');
   if (eventRow.status !== 'open') throw new HttpError(409, 'This tournament has already started.');
-  const playerRows = await getPlayerRows(env, eventId);
+  const playerRows = await getRoster(env, eventId);
   if (playerRows.length < 2) throw new HttpError(409, 'At least 2 players are needed to start.');
 
   const bracket = buildDoubleElimBracket(playerRows.map(row => ({ userId: row.user_id, seed: row.seed })));
@@ -554,7 +544,7 @@ async function submitDeck(request, env, eventId) {
   ).first();
   if (!saved) throw new HttpError(409, 'Deck submissions are closed.');
 
-  return json({ deck: checked.deck, locked: eventRow.mode === 'pack' });
+  return json({ deck: checked.deck });
 }
 
 async function reportMatch(request, env, eventId, matchId) {
@@ -564,7 +554,7 @@ async function reportMatch(request, env, eventId, matchId) {
   if (!eventRow) throw new HttpError(404, 'Tournament not found.');
   if (eventRow.status !== 'live') throw new HttpError(409, 'Matches can only be reported while the tournament is live.');
 
-  const playerRows = await getPlayerRows(env, eventId);
+  const playerRows = await getRoster(env, eventId);
   const matchRows = await getMatchRows(env, eventId);
   const matchMap = matchMapFromRows(matchRows);
   const match = matchMap.get(matchId);
@@ -604,7 +594,7 @@ async function resolveMatch(request, env, eventId, matchId) {
     throw new HttpError(409, 'Matches can only be resolved after the tournament starts.');
   }
 
-  const playerRows = await getPlayerRows(env, eventId);
+  const playerRows = await getRoster(env, eventId);
   const matchRows = await getMatchRows(env, eventId);
   const matchMap = matchMapFromRows(matchRows);
   const bracketInput = playerRows.map(row => ({ userId: row.user_id, seed: row.seed }));

@@ -281,8 +281,6 @@ export function mountEventDashboard(root, {
       const data = await accountRequest('/api/events');
       if (stopped) return;
       const events = Array.isArray(data.events) ? data.events : [];
-      const priority = { live: 0, open: 1, completed: 2 };
-      events.sort((a, b) => (priority[a.status] ?? 9) - (priority[b.status] ?? 9) || (b.createdAt ?? 0) - (a.createdAt ?? 0));
 
       if (!selectedId && events.length) {
         selectedId = events[0].id;
