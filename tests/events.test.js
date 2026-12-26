@@ -5,7 +5,7 @@ import { ORIGIN, callRoute, seedAccount } from './api-helper.js';
 import { createMemoryD1 } from './d1-helper.js';
 import { buildCardCatalog } from '../shared/catalog.js';
 import { accountsRoute } from '../worker/accounts.js';
-import { eventsRoute } from '../worker/events.js';
+import { eventsRoute, loadEventPreview } from '../worker/events.js';
 
 const sha = 'a'.repeat(40);
 const rawMeta = JSON.parse(readFileSync(new URL('./fixtures/cards-metadata.json', import.meta.url), 'utf8'));
@@ -45,6 +45,7 @@ async function fixture() {
     '0004_card_editor.sql',
     '0005_card_paths.sql',
     '0006_events.sql',
+    '0012_live_event_names.sql',
   ], { foreignKeys: true });
 
   const actors = {
@@ -135,7 +136,13 @@ test('full Constructed tournament lifecycle: create, join, seed, submit decks, s
   const finished = await (await call(f, `/api/events/${eventId}/matches/GF-1/resolve`, 'admin', 'POST', { winnerId: ids.p1 })).json();
   assert.equal(finished.event.status, 'completed');
   assert.equal(finished.championId, ids.p1);
+
+  const renamed = await call(f, '/api/account', 'p1', 'PATCH', { name: 'Renamed champion' }, accountsRoute);
+  assert.equal(renamed.status, 200);
+  const preview = await loadEventPreview(f.env, eventId);
+  assert.equal(preview.championName, 'Renamed champion');
   const spectator = await (await call(f, `/api/events/${eventId}`)).json();
+  assert.equal(spectator.players.find(p => p.userId === ids.p1).name, 'Renamed champion');
   assert.ok(spectator.players.find(p => p.userId === ids.p1).deck);
   assert.ok(spectator.players.every(p => Boolean(p.deck) === p.hasDeck));
 

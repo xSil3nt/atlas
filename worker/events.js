@@ -90,7 +90,7 @@ async function getEventRow(env, eventId) {
 }
 
 async function getPlayerRows(env, eventId) {
-  const result = await env.DB.prepare(`SELECT ep.event_id, ep.user_id, u.display_name AS public_name, ep.seed, ep.deck,
+  const result = await env.DB.prepare(`SELECT ep.event_id, ep.user_id, u.display_name, ep.seed, ep.deck,
     ep.deck_submitted_at, ep.packs, ep.packs_opened, ep.joined_at
     FROM event_players ep JOIN users u ON u.id = ep.user_id
     WHERE ep.event_id = ? ORDER BY ep.seed ASC, ep.joined_at ASC`).bind(eventId).all();
@@ -144,7 +144,7 @@ async function buildDetailPayload(env, eventId, user) {
 
   const players = playerRows.map(row => ({
     userId: row.user_id,
-    name: row.public_name,
+    name: row.display_name,
     seed: row.seed,
     hasDeck: Boolean(row.deck),
     deckSubmittedAt: row.deck_submitted_at,
@@ -215,7 +215,7 @@ export async function loadEventPreview(env, eventId) {
     );
     if (bracket.championId) {
       const champ = playerRows.find(row => row.user_id === bracket.championId);
-      championName = champ?.public_name || null;
+      championName = champ?.display_name || null;
       if (champ?.deck) {
         try {
           const parsed = JSON.parse(champ.deck);
@@ -335,17 +335,17 @@ async function joinEvent(request, env, eventId) {
     return json(await buildDetailPayload(env, eventId, user));
   }
 
-  const inserted = await env.DB.prepare(`INSERT INTO event_players(event_id, user_id, public_name, seed, deck, deck_submitted_at)
-    SELECT e.id, ?, u.display_name,
+  const inserted = await env.DB.prepare(`INSERT INTO event_players(event_id, user_id, seed, deck, deck_submitted_at)
+    SELECT e.id, ?,
       COALESCE((SELECT MAX(seed) FROM event_players WHERE event_id = e.id), 0) + 1,
       ?, ?
-    FROM events e JOIN users u ON u.id = ?
+    FROM events e
     WHERE e.id = ? AND e.status = 'open' AND e.signups_closed = 0
       AND (e.signup_closes_at IS NULL OR e.signup_closes_at > unixepoch())
       AND (SELECT COUNT(*) FROM event_players WHERE event_id = e.id) < ?
     ON CONFLICT(event_id, user_id) DO NOTHING
     RETURNING user_id`)
-    .bind(user.id, deckJson, deckSubmittedAt, user.id, eventId, MAX_PLAYERS).first();
+    .bind(user.id, deckJson, deckSubmittedAt, eventId, MAX_PLAYERS).first();
 
   if (!inserted) {
     const again = await env.DB.prepare('SELECT user_id FROM event_players WHERE event_id = ? AND user_id = ?')
