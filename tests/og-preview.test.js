@@ -153,3 +153,9 @@ test('buildEventPreviewMeta supports index, open, live, completed, and missing t
   assert.equal(missing.imageUrl, null);
   assert.equal(missing.description, 'This tournament link is unavailable.');
 });
+
+test('the library can lazy-load the saved deck preview renderer', async () => {
+  const preview = await import('../shared/deck-preview-card.js');
+  assert.equal(typeof preview.renderDeckPreviewBlob, 'function');
+  assert.equal(typeof preview.uploadStatelessSharePreview, 'function');
+});

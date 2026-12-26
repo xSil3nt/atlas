@@ -10,7 +10,6 @@ import {
 
 const PREVIEW_WIDTH = 1200;
 const PREVIEW_HEIGHT = 630;
-const MAX_PREVIEW_BYTES = 350_000;
 
 const TARGET_UPLOAD_BYTES = 320_000;
 const CARD_BASE_W = 294;
@@ -558,7 +557,7 @@ function canvasToBlob(canvas, type, quality) {
   });
 }
 
-async function renderDeckPreviewBlob(deck, options = {}) {
+export async function renderDeckPreviewBlob(deck, options = {}) {
   const { canvas, themeColor, summary } = await renderDeckPreviewCanvas(deck, options);
   let blob = null;
   for (const quality of [0.88, 0.78, 0.68]) {
