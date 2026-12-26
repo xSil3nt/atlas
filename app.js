@@ -1259,7 +1259,11 @@ async function copyOpenedPool() {
 }
 
 async function checkCurrentCards(catalog) {
-  const response = await fetch('/api/cards?current=1', { cache: 'no-store', signal: AbortSignal.timeout(10000) });
+  const headers = catalog?.sha && !catalog.stale ? { 'If-None-Match': `"${catalog.sha}"` } : {};
+  const response = await fetch('/api/cards?current=1', { headers, cache: 'no-store', signal: AbortSignal.timeout(10000) })
+    .catch(() => null);
+  if (response?.status === 304) return;
+  if (!response) throw new Error('Reconnect to verify the latest cards.');
   if (!response.ok) throw new Error('Could not verify the latest cards. Reconnect and try again.');
   const latest = await response.json();
   if (!catalog || catalog.stale || latest.stale || latest.sha !== catalog.sha) {
@@ -1680,6 +1684,7 @@ async function copyDeckLink() {
       if (btn) btn.textContent = 'Preparing…';
       const { uploadStatelessSharePreview } = await import('./shared/deck-preview-card.js');
       const uploaded = await uploadStatelessSharePreview(deckObj, {
+        verifyCards: () => checkCurrentCards(allCards),
         cardMeta: path => cardsByPath.get(path) || null,
         artworkByPath: null,
         author: atlasAccount()?.name || null,
@@ -2182,6 +2187,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const artworkByPath = new Map(cards.map(card => [identity(card), card.url]));
     deckLibrary = mountDeckLibrary({
       backs: catalog.backs,
+      verifyCards: () => checkCurrentCards(catalog),
       getWorkingDeck, applyWorkingDeck, artworkByPath, cardsByPath,
       exportDeckSheet: (section, deck) => exportEventDeckSheet(catalog, section, deck, 'deck'),
       buildShareUrl,

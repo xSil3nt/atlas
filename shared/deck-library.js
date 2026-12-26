@@ -44,6 +44,7 @@ function updatedMs(value) {
 }
 
 export function mountDeckLibrary({
+  verifyCards,
   backs,
   getWorkingDeck,
   applyWorkingDeck,
@@ -245,6 +246,7 @@ export function mountDeckLibrary({
       try {
         const { renderDeckPreviewBlob } = await import('./deck-preview-card.js');
         const payload = await renderDeckPreviewBlob(deck, {
+          verifyCards,
           cardMeta,
           artworkByPath,
           author: getAccount()?.name || null,
@@ -1295,6 +1297,7 @@ export function mountDeckLibrary({
         copyLinkButton.textContent = 'Preparing…';
         const { uploadStatelessSharePreview } = await import('./deck-preview-card.js');
         const uploaded = await uploadStatelessSharePreview(value, {
+          verifyCards,
           cardMeta,
           artworkByPath,
           author: null,

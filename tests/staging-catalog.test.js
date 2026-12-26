@@ -86,3 +86,14 @@ test('rehearsal mode guards production cards repo and production mode syncs live
   const pinned = JSON.parse(synced.catalog);
   assert.ok(pinned.resources[0].url.includes(`/${liveSha}/`));
 });
+
+test('a stale catalog cannot confirm a share or export during a failed refresh', async () => {
+  const { sql, DB } = createMemoryD1();
+  const APP_ORIGIN = 'https://atlas.shazin.dev';
+  const sha = 'b'.repeat(40);
+  sql.prepare("INSERT INTO current_catalog VALUES (1, ?, 0, '{}')").run(sha);
+  sql.exec('INSERT INTO catalog_sync VALUES (1, unixepoch() + 30)');
+  const request = new Request(APP_ORIGIN + '/api/cards?current=1', { headers: { 'If-None-Match': `"${sha}"` } });
+  const response = await worker.fetch(request, { APP_ORIGIN, DB });
+  assert.equal(response.status, 503);
+});

@@ -113,12 +113,13 @@ export async function latestCatalogRecord(env) {
   if (!record?.catalog) {
     record = await env.DB.prepare(headQuery).first();
   }
+  if (!useBundledCatalog(env) && record?.checked_at < Date.now() / 1000 - 90) return null;
   return record;
 }
 
 export async function cards(request, env) {
   const record = await latestCatalogRecord(env);
-  if (!record || (!useBundledCatalog(env) && record.checked_at < Date.now() / 1000 - 90)) return json({ error: 'Current cards are temporarily unavailable.' }, 503);
+  if (!record) return json({ error: 'Current cards are temporarily unavailable.' }, 503);
   const headers = {
     'Content-Type': 'application/json',
     'Cache-Control': 'no-cache',

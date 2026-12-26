@@ -558,6 +558,7 @@ function canvasToBlob(canvas, type, quality) {
 }
 
 export async function renderDeckPreviewBlob(deck, options = {}) {
+  await options.verifyCards?.();
   const { canvas, themeColor, summary } = await renderDeckPreviewCanvas(deck, options);
   let blob = null;
   for (const quality of [0.88, 0.78, 0.68]) {
