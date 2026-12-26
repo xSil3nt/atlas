@@ -49,7 +49,6 @@ if (linkedMode) {
     if (val !== null) shareUrl.searchParams.set(key, val);
   }
   history.replaceState(null, '', shareUrl.pathname + shareUrl.search);
-  syncHeaderRouteState('/share');
 }
 const modeMenu = mountModeMenu(document.getElementById('atlas-modes'), next => setMode(next));
 let mode = entryMode || 'normal', inventory = {}, packsOpened = 0, savedDecks = {normal: {}, pack: {}}, storageWarning = false, persistenceAvailable = true;
