@@ -7,7 +7,7 @@ let themeSyncTimer = null;
 
 export function setSignoutHandler(handler) { signout = handler; }
 
-export function atlasFetch(path, options = {}) {
+function atlasFetch(path, options = {}) {
   const headers = new Headers(options.headers);
   if (options.method && options.method !== 'GET' && account?.csrf) headers.set('X-Atlas-CSRF', account.csrf);
   return fetch(path, { ...options, headers });

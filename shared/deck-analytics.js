@@ -1,6 +1,7 @@
+import { totalCards } from './inventory.js';
 import './deck-analytics.css';
 import { openHandTester } from './hand-tester.js';
-import { el, tokenIcon, totalCards } from './dom.js';
+import { el, tokenIcon } from './dom.js';
 import { bindCardPreview, renderDeckSections } from './deck-view.js';
 import { ANALYTICS_COLORS, deckAnalytics, identityBackground } from './deck-analytics-model.js';
 

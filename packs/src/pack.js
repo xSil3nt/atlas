@@ -4,7 +4,7 @@ export { repoUrl } from '../../shared/cards-source.js';
 
 export const rarities = ['Common', 'Peculiar', 'Exceptional', 'Ingenious'];
 export const CATALOG_URL = '/api/cards';
-export const keyFor = path => path.replaceAll('\\', '/').normalize('NFC');
+const keyFor = path => path.replaceAll('\\', '/').normalize('NFC');
 
 export function catalogFrom(metadata) {
   const records = metadata?.decks && Array.isArray(metadata.resources)
@@ -46,7 +46,7 @@ function poolFor(cards, role) {
   return cards.filter(card => (role === 'Peculiar Corpse' ? card.corpse : !card.resource && card.rarity === role));
 }
 
-export function rollRarities(random = Math.random) {
+function rollRarities(random = Math.random) {
   const upgrade = () => (random() < 0.2 ? 'Ingenious' : 'Exceptional');
   const commonOrPeculiar = random() < 0.5 ? 'Common' : 'Peculiar';
   // A Peculiar in the mixed Common slot uses the pack's third Peculiar slot.

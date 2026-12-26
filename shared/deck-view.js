@@ -1,6 +1,7 @@
+import { totalCards } from './inventory.js';
 import { totalCardCost } from './card-search.js';
 import { RESOURCES } from './catalog.js';
-import { copyText, el, fallbackCardName, flashCopied, totalCards, tokenIcon } from './dom.js';
+import { copyText, el, fallbackCardName, flashCopied, tokenIcon } from './dom.js';
 
 export function bindCardPreview(node, card, { attachPreview, openCardPreview } = {}) {
   if (!card) return;

@@ -82,3 +82,7 @@ export function grant(inventory, cards) {
   }
   return next;
 }
+
+export function totalCards(section) {
+  return Object.values(section || {}).reduce((sum, count) => sum + Number(count || 0), 0);
+}

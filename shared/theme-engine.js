@@ -1,7 +1,7 @@
 import { DEFAULT_THEME_ID, normalizeThemePreference, resolveThemeVars } from './themes.js';
 
-export const THEME_PREF_KEY = 'atlas.theme.v1';
-export const THEME_VARS_KEY = 'atlas.theme.vars.v1';
+const THEME_PREF_KEY = 'atlas.theme.v1';
+const THEME_VARS_KEY = 'atlas.theme.vars.v1';
 
 let currentPreference = { preset: DEFAULT_THEME_ID };
 let previewPreference = null;

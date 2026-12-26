@@ -156,7 +156,7 @@ function normalizeHex(value) {
   return isHexColor(value) ? value.toLowerCase() : null;
 }
 
-export function hexToRgb(hex) {
+function hexToRgb(hex) {
   const clean = normalizeHex(hex) || '#000000';
   return [
     parseInt(clean.slice(1, 3), 16),
@@ -165,25 +165,25 @@ export function hexToRgb(hex) {
   ];
 }
 
-export function rgbToHex(r, g, b) {
+function rgbToHex(r, g, b) {
   const clamp = v => Math.max(0, Math.min(255, Math.round(v)));
   return '#' + [r, g, b].map(v => clamp(v).toString(16).padStart(2, '0')).join('');
 }
 
-export function mixHex(hexA, hexB, weight = 0.5) {
+function mixHex(hexA, hexB, weight = 0.5) {
   const [r1, g1, b1] = hexToRgb(hexA);
   const [r2, g2, b2] = hexToRgb(hexB);
   const t = Math.max(0, Math.min(1, weight));
   return rgbToHex(r1 + (r2 - r1) * t, g1 + (g2 - g1) * t, b1 + (b2 - b1) * t);
 }
 
-export function rgba(hex, alpha) {
+function rgba(hex, alpha) {
   const [r, g, b] = hexToRgb(hex);
   const a = Math.max(0, Math.min(1, alpha));
   return `rgba(${r}, ${g}, ${b}, ${Number(a.toFixed(3))})`;
 }
 
-export function relativeLuminance(hex) {
+function relativeLuminance(hex) {
   const linear = hexToRgb(hex).map(channel => {
     const s = channel / 255;
     return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
@@ -301,7 +301,7 @@ export function parseCustomPalette(text) {
   return palette;
 }
 
-export function resolveThemePalette(preference) {
+function resolveThemePalette(preference) {
   const norm = normalizeThemePreference(preference) ?? { preset: DEFAULT_THEME_ID };
   if (norm.preset === 'custom') {
     return {

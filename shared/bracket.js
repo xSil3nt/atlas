@@ -13,7 +13,7 @@ export function seedOrder(size) {
   return order;
 }
 
-export function buildTemplate(playerCount) {
+function buildTemplate(playerCount) {
   if (!Number.isInteger(playerCount) || playerCount < 2) return [];
   if (playerCount === 2) {
     return [{
@@ -150,7 +150,7 @@ function resolveTwoPlayerMatch(s1, s2, saved) {
   return { status: 'ready', winnerId: null, p1Pick, p2Pick };
 }
 
-export function computePlacements(players, matches) {
+function computePlacements(players, matches) {
   if (players.length < 2) return [];
   const byId = new Map(matches.map(match => [match.matchId, match]));
   const placements = [];

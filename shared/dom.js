@@ -97,10 +97,6 @@ export function fallbackCardName(path) {
   return String(path || '').split('/').pop().replace(/\.(png|jpe?g|webp)$/i, '');
 }
 
-export function totalCards(section) {
-  return Object.values(section || {}).reduce((sum, count) => sum + Number(count || 0), 0);
-}
-
 export function makeOperationKey(prefix = 'op') {
   if (globalThis.crypto?.randomUUID) return `${prefix}-${globalThis.crypto.randomUUID()}`;
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2)}`;

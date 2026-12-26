@@ -1,7 +1,7 @@
 import { MODE_IDS } from './modes.js';
 import { counts, identity, MAX_LIMITED_PACKS } from './inventory.js';
 
-export const LOCAL_DECKS_KEY = 'atlas-deck-library-v1';
+const LOCAL_DECKS_KEY = 'atlas-deck-library-v1';
 const LOCAL_DECKS_VERSION = 1;
 
 export function safeLocalStorage() {
@@ -12,7 +12,7 @@ export function safeLocalStorage() {
   }
 }
 
-export function accountDecksKey(accountId) {
+function accountDecksKey(accountId) {
   return `atlas-deck-library-account-v1:${encodeURIComponent(String(accountId))}`;
 }
 
@@ -69,7 +69,7 @@ function section(value) {
   );
 }
 
-export function normalizeSavedDeck(deck = {}) {
+function normalizeSavedDeck(deck = {}) {
   const now = new Date().toISOString();
   return {
     id: String(deck.id || ''),

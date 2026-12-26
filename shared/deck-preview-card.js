@@ -8,9 +8,9 @@ import {
   selectShowcaseCards,
 } from './deck-theme.js';
 
-export const PREVIEW_WIDTH = 1200;
-export const PREVIEW_HEIGHT = 630;
-export const MAX_PREVIEW_BYTES = 350_000;
+const PREVIEW_WIDTH = 1200;
+const PREVIEW_HEIGHT = 630;
+const MAX_PREVIEW_BYTES = 350_000;
 
 const TARGET_UPLOAD_BYTES = 320_000;
 const CARD_BASE_W = 294;
@@ -441,7 +441,7 @@ function drawShowcaseFan(ctx, loadedCards, primaryColor) {
   }
 }
 
-export async function renderDeckPreviewCanvas(deck, {
+async function renderDeckPreviewCanvas(deck, {
   cardMeta = null,
   artworkByPath = null,
   author = null,
@@ -558,7 +558,7 @@ function canvasToBlob(canvas, type, quality) {
   });
 }
 
-export async function renderDeckPreviewBlob(deck, options = {}) {
+async function renderDeckPreviewBlob(deck, options = {}) {
   const { canvas, themeColor, summary } = await renderDeckPreviewCanvas(deck, options);
   let blob = null;
   for (const quality of [0.88, 0.78, 0.68]) {

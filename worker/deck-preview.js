@@ -1,3 +1,4 @@
+import { totalCards } from '../shared/inventory.js';
 import { isCatalogSha, pinnedCardUrl, repoUrl } from '../shared/cards-source.js';
 import { DEFAULT_THEME_COLOR, computeDeckSummary, isHexColor } from '../shared/deck-theme.js';
 import { modeLabel } from '../shared/modes.js';
@@ -6,7 +7,6 @@ const FALLBACK_ICON_PATH = '/icons/icon-512.png';
 const PREVIEW_WIDTH = 1200;
 const PREVIEW_HEIGHT = 630;
 
-const totalCards = section => Object.values(section || {}).reduce((sum, n) => sum + Number(n || 0), 0);
 
 const escapeAttr = value => String(value).replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',

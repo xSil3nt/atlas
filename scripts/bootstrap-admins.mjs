@@ -9,7 +9,7 @@ import { stdin, stdout } from 'node:process';
 
 const idPattern = /^\d{5,25}$/;
 
-export function validateDiscordIds(first, second) {
+function validateDiscordIds(first, second) {
   const ids = [first.trim(), second.trim()];
   if (ids.some(id => !idPattern.test(id))) {
     throw new Error('Enter two valid Discord user IDs (digits only).');
@@ -18,7 +18,7 @@ export function validateDiscordIds(first, second) {
   return ids;
 }
 
-export function bootstrapSql(ids, operationId) {
+function bootstrapSql(ids, operationId) {
   const [first, second] = ids.map(id => `'${id}'`);
   const op = `'${operationId}'`;
   return `SELECT CASE WHEN count(*) = 2 THEN 1 ELSE json('invalid bootstrap targets') END

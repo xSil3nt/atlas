@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { buildCardCatalog } from '../shared/catalog.js';
-import { totalCards } from '../shared/dom.js';
+import { totalCards } from '../shared/inventory.js';
 import { validateTournamentDeck } from '../shared/deck-rules.js';
 import { STARTER_DECKS, starterDecksUsingPath } from '../shared/starter-decks.js';
 

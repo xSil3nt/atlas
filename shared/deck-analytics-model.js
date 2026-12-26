@@ -8,8 +8,8 @@ export const ANALYTICS_COLORS = {
   Blood: '#da9f6e', Heart: '#e56862', Brain: '#917fe5', Soul: '#42bf8c', Eye: '#e8e9ed',
   Multi: '#def060', Unknown: '#8791a3',
 };
-export const countCards = entries => entries.reduce((total, card) => total + card.count, 0);
-export function cardIdentity(card) {
+const countCards = entries => entries.reduce((total, card) => total + card.count, 0);
+function cardIdentity(card) {
   const organs = RESOURCES.filter(organ => card.resources?.includes(organ));
   return organs.length >= 3 ? 'Multi' : organs.join(' + ') || 'Unknown';
 }

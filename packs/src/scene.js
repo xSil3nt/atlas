@@ -46,7 +46,7 @@ function surface(shape, w, h) {
 
 // Move the whole card beyond the camera frustum, including its rotated corners.
 // A fixed scene-space destination can still be visible in a wide viewport.
-export function cardExitPosition(camera, root, card, direction) {
+function cardExitPosition(camera, root, card, direction) {
   camera.updateMatrixWorld(true);
   root.updateWorldMatrix(true, true);
   const center = camera.worldToLocal(card.getWorldPosition(new THREE.Vector3()));

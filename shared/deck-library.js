@@ -1,3 +1,4 @@
+import { totalCards } from './inventory.js';
 import { descriptionEditor } from './description-editor.js';
 import './deck-library.css';
 import { accountRequest, atlasAccount } from './account-menu.js';
@@ -14,7 +15,6 @@ import {
   modeLabel,
   renderTextWithTokens,
   resetCopied,
-  totalCards,
 } from './dom.js';
 import { clearAccountDeckCache, createLocalDeck, importKey, readAccountDeckState, readLocalDecks, safeLocalStorage, stableDeckContents, writeAccountDeckState, writeLocalDecks } from './local-decks.js';
 import { confirmDialog } from './ui-dialogs.js';
