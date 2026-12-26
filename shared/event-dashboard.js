@@ -986,12 +986,12 @@ export function mountEventDashboard(root, {
         }
 
         if (onBuildDeck) {
-          const buildBtn = makeButton(me.hasDeck ? 'Edit in deckbuilder' : 'Build in deckbuilder', () => onBuildDeck({ event, me }));
+          const buildBtn = makeButton(me.hasDeck ? 'Edit in deckbuilder' : 'Build in deckbuilder', () => onBuildDeck({ event, me: { ...me, deck: playerById.get(me.userId)?.deck } }));
           buildBtn.className = me.hasDeck || !savedMatching.length ? 'atlas-primary' : 'atlas-ghost';
           actions.append(buildBtn);
         }
         if (me.hasDeck) {
-          const viewMine = makeButton('View my deck', () => openDeckModal(playerById.get(me.userId) || { name: user?.name || 'Player', deck: me.deck }, event));
+          const viewMine = makeButton('View my deck', () => openDeckModal(playerById.get(me.userId), event));
           viewMine.className = 'atlas-ghost';
           actions.append(viewMine);
         }
@@ -1011,7 +1011,7 @@ export function mountEventDashboard(root, {
     } else if (me && event.status === 'live' && event.mode === 'pack' && !me.hasDeck) {
       copyWrap.append(el('p', `${me.packsOpened}/${event.packCount} packs opened`, 'event-dashboard__next-title'));
       if (onBuildDeck) {
-        const openPacksBtn = makeButton(me.packsOpened >= event.packCount ? 'Build deck' : 'Open packs & build deck', () => onBuildDeck({ event, me }));
+        const openPacksBtn = makeButton(me.packsOpened >= event.packCount ? 'Build deck' : 'Open packs & build deck', () => onBuildDeck({ event, me: { ...me, deck: playerById.get(me.userId)?.deck } }));
         openPacksBtn.className = 'atlas-primary';
         actions.append(openPacksBtn);
       }
@@ -1071,7 +1071,7 @@ export function mountEventDashboard(root, {
         const myPlace = placeById.get(me.userId);
         copyWrap.append(el('p', myPlace ? `Finished ${ordinal(myPlace)}` : 'Waiting for next match', 'event-dashboard__next-title'));
         if (me.hasDeck) {
-          const viewMine = makeButton('View my deck', () => openDeckModal(playerById.get(me.userId) || { name: user?.name || 'Player', deck: me.deck }, event));
+          const viewMine = makeButton('View my deck', () => openDeckModal(playerById.get(me.userId), event));
           viewMine.className = 'atlas-ghost';
           actions.append(viewMine);
         }

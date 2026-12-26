@@ -85,6 +85,7 @@ test('full Constructed tournament lifecycle: create, join, seed, submit decks, s
   const p2ViewOpen = await (await call(f, `/api/events/${eventId}`, 'p2')).json();
   assert.equal(p2ViewOpen.players.find(p => p.userId === ids.p1).deck, null);
   assert.ok(p2ViewOpen.players.find(p => p.userId === ids.p2).deck);
+  assert.equal('deck' in p2ViewOpen.me, false);
   assert.equal(p2ViewOpen.matches.length, 7);
 
   // Admin reorders seeds, shuffles, kicks p4, and p4 rejoins

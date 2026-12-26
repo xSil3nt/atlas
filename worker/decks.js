@@ -196,14 +196,13 @@ async function createDeck(env, user, body) {
 }
 
 const editable = ['mode', 'name', 'description', 'cover', 'contents', 'casualPool', 'packsOpened'];
-async function mutateDeck(env, user, id, body, { forceCheckpoint = false } = {}) {
+async function mutateDeck(env, user, current, body, { forceCheckpoint = false } = {}) {
+  const id = current.id;
   const key = operationKey(body.operationKey);
   const hash = await digest(JSON.stringify(body));
   const prior = await existingOperation(env, user.id, key, hash);
   if (prior) return json({ deck: prior, duplicate: true });
   if (!Number.isSafeInteger(body.expectedRevision) || body.expectedRevision < 1) throw new HttpError(400, 'The saved revision is required.');
-  const current = await env.DB.prepare(ownDeck).bind(id, user.id).first();
-  if (!current) throw new HttpError(404, 'Deck not found.');
   if (current.revision !== body.expectedRevision) return json({ error: 'This deck changed elsewhere. Reload it before saving.', current: deckView(current) }, 409);
   const next = deckView(current);
   if (editable.some(field => Object.hasOwn(body, field))) {
@@ -215,7 +214,7 @@ async function mutateDeck(env, user, id, body, { forceCheckpoint = false } = {})
   next.revision = current.revision + 1;
   next.updatedAt = Math.floor(Date.now() / 1000);
   const previous = deckView(current);
-  const identical = ['mode', 'name', 'description', 'cover', 'contents', 'casualPool', 'packsOpened']
+  const identical = editable
     .every(field => JSON.stringify(next[field]) === JSON.stringify(previous[field]));
   if (identical && !forceCheckpoint) throw new HttpError(400, 'There are no deck changes to save.');
   const serializedContents = JSON.stringify(next.contents);
@@ -255,7 +254,7 @@ async function routeOwned(request, env, user, id, tail) {
   if (!tail && request.method === 'GET') return json({ deck: deckView(row) });
   if (!tail && request.method === 'PATCH') {
     const body = await bodyJson(request, 96_000);
-    return mutateDeck(env, user, id, body);
+    return mutateDeck(env, user, row, body);
   }
   if (!tail && request.method === 'DELETE') {
     await env.DB.prepare('DELETE FROM decks WHERE id=? AND owner=?').bind(id, user.id).run();
@@ -275,7 +274,7 @@ async function routeOwned(request, env, user, id, tail) {
     const source = await env.DB.prepare(`SELECT revision, mode, name, description, cover, contents, casual_pool, packs_opened
       FROM deck_versions WHERE deck_id=? AND revision=?`).bind(id, body.revision).first();
     if (!source) throw new HttpError(404, 'Deck version not found.');
-    return mutateDeck(env, user, id, {
+    return mutateDeck(env, user, row, {
       mode: source.mode,
       name: source.name,
       description: source.description,

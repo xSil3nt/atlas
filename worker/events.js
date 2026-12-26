@@ -156,7 +156,6 @@ async function buildDetailPayload(env, eventId, user) {
       userId: viewerRow.user_id,
       seed: viewerRow.seed,
       hasDeck: Boolean(viewerRow.deck),
-      deck: players.find(player => player.userId === viewerRow.user_id).deck,
       packsOpened: viewerRow.packs_opened,
       inventory: packs ? inventoryFromPacks(packs, viewerRow.packs_opened) : {},
     };
