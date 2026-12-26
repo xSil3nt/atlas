@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createMemoryD1 } from './d1-helper.js';
 import { buildCardCatalog } from '../shared/catalog.js';
 import { bundledCardUrl, FALLBACK_SHA } from '../shared/cards-source.js';
-import { catalogAt, syncCatalog } from '../worker/catalog.js';
+import { syncCatalog } from '../worker/catalog.js';
 import worker from '../worker/index.js';
 
 const origin = 'https://atlas-v2-sandbox.atlas-fixture.workers.dev';
@@ -26,10 +26,10 @@ test('staging mode starts from the bundled catalog without contacting GitHub', a
   assert.equal(result.sha, FALLBACK_SHA);
   assert.equal(result.art_verified, 1);
   assert.equal(JSON.parse(result.catalog).stale, undefined);
-  const pinned = await catalogAt(env, FALLBACK_SHA);
+  const pinned = JSON.parse(result.catalog);
   assert.equal(pinned.backs.main, '/catalog-art/mainback.png');
-  assert.equal(await catalogAt(env, 'a'.repeat(40)), null);
-  for (const path of ['/api/cards', '/api/cards/' + FALLBACK_SHA]) {
+  assert.equal((await worker.fetch(new Request(origin + '/api/cards/' + FALLBACK_SHA), env)).status, 404);
+  for (const path of ['/api/cards']) {
     const url = origin + path;
     const fresh = await worker.fetch(new Request(url), env);
     const tag = fresh.headers.get('ETag');
@@ -51,7 +51,7 @@ test('staging mode cannot run at the production origin', async () => {
 });
 
 test('rehearsal mode guards production cards repo and production mode syncs live catalog', async () => {
-  const { DB } = createMemoryD1(['0001_catalog.sql', '0002_accounts.sql', '0011_user_themes.sql']);
+  const { DB, sql } = createMemoryD1(['0001_catalog.sql', '0002_accounts.sql', '0011_user_themes.sql']);
   const raw = JSON.parse(readFileSync(new URL('./fixtures/cards-metadata.json', import.meta.url), 'utf8'));
   const liveSha = 'f'.repeat(40);
   const rehearsalEnv = {
@@ -69,6 +69,9 @@ test('rehearsal mode guards production cards repo and production mode syncs live
   assert.equal(editorResponse.status, 401);
 
   const expectedPaths = [...new Set([...raw.cards.map(card => card.path), 'mainback.png', 'resback.png'])];
+  const oldSha = 'a'.repeat(40);
+  sql.prepare('INSERT INTO catalog_versions(sha,catalog) VALUES (?, ?)').run(oldSha, '{}');
+  sql.prepare('INSERT INTO catalog_head VALUES (1, ?, 0)').run(oldSha);
   const synced = await syncCatalog(prodEnv, {
     request: async url => {
       if (String(url).includes('/git/ref/heads/')) return Response.json({ object: { sha: liveSha } });
@@ -80,7 +83,8 @@ test('rehearsal mode guards production cards repo and production mode syncs live
     },
   });
   assert.equal(synced.sha, liveSha);
+  assert.deepEqual(sql.prepare('SELECT sha FROM catalog_versions').all().map(row => row.sha), [liveSha]);
   assert.equal(synced.art_verified, 1);
-  const pinned = await catalogAt(prodEnv, liveSha);
+  const pinned = JSON.parse(synced.catalog);
   assert.ok(pinned.resources[0].url.includes(`/${liveSha}/`));
 });

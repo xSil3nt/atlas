@@ -1,6 +1,6 @@
 import { legacyMode } from '../shared/modes.js';
 import { identity } from '../shared/inventory.js';
-import { cards, eventArtworkUrl, historicalCards, latestCatalogRecord, liveEditingEnabled } from './catalog.js';
+import { cards, eventArtworkUrl, latestCatalogRecord, liveEditingEnabled } from './catalog.js';
 import { uploadAtlas } from './upload.js';
 import { HttpError, json } from './http.js';
 import { authRoute, clientAddress, rateLimit } from './auth.js';
@@ -62,8 +62,6 @@ export default {
           if (request.method !== 'GET') throw new HttpError(405, 'Use GET to load cards.');
           return await cards(request, env);
         }
-        const revision = /^\/api\/cards\/([a-f0-9]{40})$/.exec(path);
-        if (revision && request.method === 'GET') return await historicalCards(request, env, revision[1]);
         if (path === '/api/atlas-upload') {
           if (request.method === 'POST') {
             if (request.headers.get('Origin') !== env.APP_ORIGIN) throw new HttpError(403, 'Open Atlas to upload a sheet.');
@@ -100,7 +98,10 @@ export default {
           const deck = env.DB ? await loadSharedDeck(env, shared[1]) : null;
           if (deck && !deck.previewRevision) {
             const coverPath = deck.cover || Object.keys(deck.contents?.main || {})[0] || Object.keys(deck.contents?.resource || {})[0];
-            if (coverPath && deck.catalogSha) deck.imageUrl = eventArtworkUrl(env, deck.catalogSha, coverPath);
+            if (coverPath) {
+              const head = await env.DB.prepare('SELECT sha FROM catalog_head WHERE singleton = 1').first();
+              if (head) deck.imageUrl = eventArtworkUrl(env, head.sha, coverPath);
+            }
           }
           return deckPreview(html, deck, env.APP_ORIGIN, path);
         }

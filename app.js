@@ -149,7 +149,7 @@ function snapshot() {
 }
 function getWorkingDeck(selectedMode = mode) {
   const contents = selectedMode === mode ? snapshot() : savedDecks[selectedMode] ?? {};
-  return { ...contents, mode: selectedMode, catalogSha: allCards?.sha ?? null,
+  return { ...contents, mode: selectedMode,
     inventory: selectedMode === 'pack' ? { ...inventory } : {}, packsOpened: selectedMode === 'pack' ? packsOpened : 0 };
 }
 function updateActiveDeckBar(info) {
@@ -1670,7 +1670,6 @@ async function copyDeckLink() {
         cover: active?.deck?.cover || null,
         contents: snapshot(),
         packsOpened: mode === 'pack' ? packsOpened : 0,
-        catalogSha: allCards?.sha || null,
       };
       if (btn) btn.textContent = 'Preparing…';
       const { uploadStatelessSharePreview } = await import('./shared/deck-preview-card.js');

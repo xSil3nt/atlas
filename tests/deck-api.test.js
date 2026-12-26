@@ -29,6 +29,7 @@ test('owner deck creation, imports, revisions and checkpoints are idempotent', a
   const deck = (await created.json()).deck;
   assert.equal(deck.revision, 1);
   assert.match(deck.shareToken, /^[a-f0-9]{64}$/);
+  assert.equal('catalogSha' in deck, false);
   assert.equal('visibility' in deck, false);
   assert.equal('notes' in deck, false);
   assert.equal(deck.contents.main['cards/a.png'], 3);

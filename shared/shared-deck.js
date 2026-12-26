@@ -1,4 +1,3 @@
-import { RESOURCES } from './catalog.js';
 import { identity } from './inventory.js';
 import { MODE_DETAILS, modeLabel } from './modes.js';
 import { bindCardPreview, renderDeckBreakdown, renderDeckSections } from './deck-view.js';
@@ -50,7 +49,6 @@ function decodeQueryDeck(search, catalog) {
     description,
     cover: null,
     contents: { main, resource },
-    catalogSha: catalog?.sha || null,
     author: null,
   };
 }
@@ -93,11 +91,8 @@ export async function mountSharedDeck(root, {
     }
 
     const deck = shared.contents || { main: {}, resource: {} };
-    const sha = shared.catalogSha;
     const mode = shared.mode || 'normal';
-    const deckCatalog = sha && sha !== currentCatalog?.sha
-      ? (await readJson('/api/cards/' + encodeURIComponent(sha)).catch(() => null)) || currentCatalog
-      : currentCatalog;
+    const deckCatalog = currentCatalog;
     const cards = new Map(
       [...Object.values(deckCatalog?.decks ?? {}).flat(), ...(deckCatalog?.resources ?? [])]
         .map(item => [identity(item), item]),
@@ -152,7 +147,6 @@ export async function mountSharedDeck(root, {
           contents: { main: mainMap, resource: resMap },
           casualPool: {},
           packsOpened: 0,
-          catalogSha: sha || null,
         });
         saveBtn.textContent = 'Saved';
         viewLibraryLink.hidden = false;
@@ -173,7 +167,6 @@ export async function mountSharedDeck(root, {
           mode,
           main: mainMap,
           resource: resMap,
-          catalogSha: sha || null,
         }),
       }));
     }

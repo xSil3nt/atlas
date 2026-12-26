@@ -1,4 +1,4 @@
-import { isCatalogSha, pinnedCardUrl, repoUrl } from './cards-source.js';
+import { repoUrl } from './cards-source.js';
 import { deckAnalytics, identityColors } from './deck-analytics-model.js';
 import { modeLabel } from './modes.js';
 import {
@@ -106,7 +106,7 @@ function loadImage(src, timeoutMs = 4000) {
 function resolveCardUrl(path, deck, cardMeta, artworkByPath) {
   return cardMeta?.(path)?.url
     || artworkByPath?.get?.(path)
-    || (isCatalogSha(deck?.catalogSha) ? pinnedCardUrl(deck.catalogSha, path) : repoUrl(path));
+    || repoUrl(path);
 }
 
 function truncateToWidth(ctx, text, maxWidth) {

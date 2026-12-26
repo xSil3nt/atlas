@@ -83,7 +83,6 @@ export function normalizeSavedDeck(deck = {}) {
     },
     casualPool: section(deck.casualPool),
     packsOpened: Math.min(MAX_LIMITED_PACKS, Math.max(0, Number.isSafeInteger(deck.packsOpened) ? deck.packsOpened : 0)),
-    catalogSha: String(deck.catalogSha || ''),
     cloudId: deck.cloudId || null,
     revision: Number.isSafeInteger(deck.revision) ? deck.revision : 0,
     updatedAt: deck.updatedAt || now,
@@ -134,6 +133,5 @@ export function stableDeckContents(deck) {
     contents: normalized.contents,
     casualPool: normalized.casualPool,
     packsOpened: normalized.packsOpened,
-    catalogSha: normalized.catalogSha,
   };
 }

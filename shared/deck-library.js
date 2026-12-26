@@ -27,7 +27,7 @@ const cloudLocal = deck => ({
 });
 const deckBody = deck => ({
   name: deck.name, mode: deck.mode, description: deck.description || '', cover: deck.cover || null, contents: deck.contents,
-  casualPool: deck.casualPool || {}, packsOpened: deck.packsOpened || 0, catalogSha: deck.catalogSha || null,
+  casualPool: deck.casualPool || {}, packsOpened: deck.packsOpened || 0,
 });
 const retryLater = error => !error.status || error.status >= 500 || [401, 403, 408, 429].includes(error.status);
 
@@ -365,7 +365,6 @@ export function mountDeckLibrary({
       contents: { main: deck?.main || deck?.contents?.main || {}, resource: deck?.resource || deck?.contents?.resource || {} },
       casualPool: deck?.inventory || deck?.casualPool || {},
       packsOpened: deck?.packsOpened || 0,
-      catalogSha: deck?.catalogSha || null,
     };
   }
 
@@ -767,7 +766,6 @@ export function mountDeckLibrary({
     applyWorkingDeck({
       mode: value.mode, main: copy(contents.main || {}), resource: copy(contents.resource || {}),
       inventory: copy(pool), casualPool: copy(pool), packsOpened: keepCurrentPool ? current.packsOpened || 0 : value.packsOpened || 0,
-      catalogSha: value.catalogSha,
     });
     emitActiveDeck();
     const message = keepCurrentPool
@@ -981,7 +979,7 @@ export function mountDeckLibrary({
     const local = selected;
     const body = {
       mode: local.mode, name: `${local.name} (copy)`.slice(0, 80), description: local.description || '', contents: local.contents,
-      casualPool: local.casualPool, packsOpened: local.packsOpened || 0, catalogSha: local.catalogSha, operationKey: makeOperationKey('deck'),
+      casualPool: local.casualPool, packsOpened: local.packsOpened || 0, operationKey: makeOperationKey('deck'),
       importKey: importKey(activeAccountId, local.id),
     };
     try {
@@ -1017,7 +1015,7 @@ export function mountDeckLibrary({
         await preserveWorking(deck);
         applyWorkingDeck({
           mode: deck.mode, main: copy(deck.contents.main || {}), resource: copy(deck.contents.resource || {}),
-          inventory: copy(deck.casualPool || {}), casualPool: copy(deck.casualPool || {}), packsOpened: deck.packsOpened || 0, catalogSha: deck.catalogSha,
+          inventory: copy(deck.casualPool || {}), casualPool: copy(deck.casualPool || {}), packsOpened: deck.packsOpened || 0,
         });
       }
       selectDeck({ ...cloudLocal(deck), source: 'account' });
@@ -1105,7 +1103,6 @@ export function mountDeckLibrary({
         deck.contents = value.contents;
         deck.casualPool = value.casualPool;
         deck.packsOpened = value.packsOpened;
-        deck.catalogSha = value.catalogSha;
         deck.updatedAt = new Date().toISOString();
         if (!persistLocal('Deck updated.')) return false;
         emitActiveDeck('device');

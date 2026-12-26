@@ -13,7 +13,7 @@ const IMAGE_SIGNATURES = {
   'image/png': [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
 };
 const ownDeck = `SELECT id, owner, mode, name, description, cover, share_token,
-  revision, contents, casual_pool, packs_opened, catalog_sha, updated_at FROM decks WHERE id = ? AND owner = ?`;
+  revision, contents, casual_pool, packs_opened, updated_at FROM decks WHERE id = ? AND owner = ?`;
 
 function hasImageSignature(bytes, contentType) {
   const sig = IMAGE_SIGNATURES[contentType];
@@ -103,16 +103,12 @@ function cleanDeck(body) {
   if (poolResult.errors.length) throw new HttpError(400, 'Check the Limited pool counts.');
   const pool = poolResult.deck;
   if (JSON.stringify(pool).length > MAX_POOL) throw new HttpError(413, 'This Limited pool is too large to save.');
-  const catalogSha = body.catalogSha == null ? null : body.catalogSha;
-  if (catalogSha !== null && (typeof catalogSha !== 'string' || !/^[a-f\d]{40,64}$/i.test(catalogSha))) {
-    throw new HttpError(400, 'The catalog revision is invalid.');
-  }
   const cover = body.cover == null ? null : cleanText(body.cover, 'cover', 1000);
   const packsOpened = body.packsOpened == null ? 0 : body.packsOpened;
   if (!Number.isSafeInteger(packsOpened) || packsOpened < 0 || packsOpened > 6) throw new HttpError(400, 'Limited pack progress must be from 0 to 6.');
   return { mode: body.mode, name: cleanText(body.name, 'deck name', 80, true),
     description: cleanText(body.description ?? '', 'description', 2000),
-    cover, contents, casualPool: pool, packsOpened, catalogSha };
+    cover, contents, casualPool: pool, packsOpened };
 }
 
 function deckView(row) {
@@ -120,14 +116,14 @@ function deckView(row) {
     cover: row.cover, shareToken: row.share_token, revision: row.revision,
     previewRevision: row.preview_revision ?? null,
     previewFormat: row.preview_format ?? null,
-    contents: JSON.parse(row.contents), casualPool: JSON.parse(row.casual_pool), packsOpened: row.packs_opened, catalogSha: row.catalog_sha,
+    contents: JSON.parse(row.contents), casualPool: JSON.parse(row.casual_pool), packsOpened: row.packs_opened,
     updatedAt: row.updated_at };
 }
 
 function shareView(row) {
   return { id: row.id, mode: row.mode, name: row.name, description: row.description, cover: row.cover,
     shareToken: row.share_token ?? null,
-    revision: row.revision, contents: JSON.parse(row.contents), catalogSha: row.catalog_sha,
+    revision: row.revision, contents: JSON.parse(row.contents),
     updatedAt: row.updated_at, author: row.author || null,
     previewRevision: row.preview_revision ?? null,
     previewType: row.preview_type ?? null,
@@ -173,16 +169,15 @@ async function createDeck(env, user, body) {
     contents: data.contents,
     casualPool: data.casualPool,
     packsOpened: data.packsOpened,
-    catalogSha: data.catalogSha,
     updatedAt: Math.floor(Date.now() / 1000),
   };
   const statements = [
-    env.DB.prepare(`INSERT INTO decks(id, owner, mode, name, description, cover, share_token, revision, contents, casual_pool, packs_opened, catalog_sha)
-      SELECT ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ? WHERE EXISTS
+    env.DB.prepare(`INSERT INTO decks(id, owner, mode, name, description, cover, share_token, revision, contents, casual_pool, packs_opened)
+      SELECT ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ? WHERE EXISTS
       (SELECT 1 FROM users WHERE id = ? AND status = 'active')`)
-      .bind(id, user.id, data.mode, data.name, data.description, data.cover, shareToken, JSON.stringify(data.contents), JSON.stringify(data.casualPool), data.packsOpened, data.catalogSha, user.id),
-    env.DB.prepare(`INSERT INTO deck_versions(deck_id, revision, mode, name, description, cover, contents, casual_pool, packs_opened, catalog_sha)
-      SELECT id, 1, mode, name, description, cover, contents, casual_pool, packs_opened, catalog_sha FROM decks WHERE id = ? AND owner = ?`).bind(id, user.id),
+      .bind(id, user.id, data.mode, data.name, data.description, data.cover, shareToken, JSON.stringify(data.contents), JSON.stringify(data.casualPool), data.packsOpened, user.id),
+    env.DB.prepare(`INSERT INTO deck_versions(deck_id, revision, mode, name, description, cover, contents, casual_pool, packs_opened)
+      SELECT id, 1, mode, name, description, cover, contents, casual_pool, packs_opened FROM decks WHERE id = ? AND owner = ?`).bind(id, user.id),
     env.DB.prepare('INSERT INTO deck_imports(owner, import_key, deck_id) SELECT ?, ?, ? WHERE ? IS NOT NULL').bind(user.id, importKey, id, importKey),
     env.DB.prepare('INSERT INTO deck_operations(owner, operation_key, payload_hash, deck_id, result) VALUES (?, ?, ?, ?, ?)')
       .bind(user.id, key, hash, id, JSON.stringify(result)),
@@ -204,7 +199,7 @@ async function createDeck(env, user, body) {
   return json({ deck: result });
 }
 
-const editable = ['mode', 'name', 'description', 'cover', 'contents', 'casualPool', 'packsOpened', 'catalogSha'];
+const editable = ['mode', 'name', 'description', 'cover', 'contents', 'casualPool', 'packsOpened'];
 async function mutateDeck(env, user, id, body, { forceCheckpoint = false } = {}) {
   const key = operationKey(body.operationKey);
   const hash = await digest(JSON.stringify(body));
@@ -224,7 +219,7 @@ async function mutateDeck(env, user, id, body, { forceCheckpoint = false } = {})
   next.revision = current.revision + 1;
   next.updatedAt = Math.floor(Date.now() / 1000);
   const previous = deckView(current);
-  const identical = ['mode', 'name', 'description', 'cover', 'contents', 'casualPool', 'packsOpened', 'catalogSha']
+  const identical = ['mode', 'name', 'description', 'cover', 'contents', 'casualPool', 'packsOpened']
     .every(field => JSON.stringify(next[field]) === JSON.stringify(previous[field]));
   if (identical && !forceCheckpoint) throw new HttpError(400, 'There are no deck changes to save.');
   const serializedContents = JSON.stringify(next.contents);
@@ -235,14 +230,14 @@ async function mutateDeck(env, user, id, body, { forceCheckpoint = false } = {})
     ON CONFLICT(owner, operation_key) DO NOTHING`)
     .bind(user.id, key, hash, id, JSON.stringify(result), id, user.id, current.revision);
   const update = env.DB.prepare(`UPDATE decks SET mode=?, name=?, description=?, cover=?,
-    revision=?, contents=?, casual_pool=?, packs_opened=?, catalog_sha=?, updated_at=unixepoch()
+    revision=?, contents=?, casual_pool=?, packs_opened=?, updated_at=unixepoch()
     WHERE id=? AND owner=? AND revision=? AND EXISTS
       (SELECT 1 FROM deck_operations WHERE owner=? AND operation_key=? AND payload_hash=? AND deck_id=?)`)
     .bind(next.mode, next.name, next.description, next.cover,
-      next.revision, serializedContents, serializedPool, next.packsOpened, next.catalogSha, id, user.id, current.revision,
+      next.revision, serializedContents, serializedPool, next.packsOpened, id, user.id, current.revision,
       user.id, key, hash, id);
-  const checkpoint = env.DB.prepare(`INSERT INTO deck_versions(deck_id, revision, mode, name, description, cover, contents, casual_pool, packs_opened, catalog_sha)
-    SELECT id, revision, mode, name, description, cover, contents, casual_pool, packs_opened, catalog_sha FROM decks
+  const checkpoint = env.DB.prepare(`INSERT INTO deck_versions(deck_id, revision, mode, name, description, cover, contents, casual_pool, packs_opened)
+    SELECT id, revision, mode, name, description, cover, contents, casual_pool, packs_opened FROM decks
     WHERE id=? AND owner=? AND revision=? AND EXISTS
       (SELECT 1 FROM deck_operations WHERE owner=? AND operation_key=? AND payload_hash=? AND deck_id=?)`)
     .bind(id, user.id, next.revision, user.id, key, hash, id);
@@ -273,19 +268,18 @@ async function routeOwned(request, env, url, user, id, tail) {
     return json({ deleted: true });
   }
   if (tail === 'versions' && request.method === 'GET') {
-    const versions = await env.DB.prepare(`SELECT revision, mode, name, description, cover, contents, casual_pool, packs_opened, catalog_sha, created_at
+    const versions = await env.DB.prepare(`SELECT revision, mode, name, description, cover, contents, casual_pool, packs_opened, created_at
       FROM deck_versions WHERE deck_id=? ORDER BY revision DESC LIMIT 20`).bind(id).all();
     return json({ versions: versions.results.map(v => ({
       revision: v.revision, mode: v.mode, name: v.name, description: v.description,
       cover: v.cover, contents: JSON.parse(v.contents),
       casualPool: JSON.parse(v.casual_pool), packsOpened: v.packs_opened,
-      catalogSha: v.catalog_sha, createdAt: v.created_at,
     })) });
   }
   if (tail === 'restore' && request.method === 'POST') {
     await requireUser(request, env, { write: true });
     const body = await bodyJson(request);
-    const source = await env.DB.prepare(`SELECT revision, mode, name, description, cover, contents, casual_pool, packs_opened, catalog_sha
+    const source = await env.DB.prepare(`SELECT revision, mode, name, description, cover, contents, casual_pool, packs_opened
       FROM deck_versions WHERE deck_id=? AND revision=?`).bind(id, body.revision).first();
     if (!source) throw new HttpError(404, 'Deck version not found.');
     return mutateDeck(env, user, id, {
@@ -296,7 +290,6 @@ async function routeOwned(request, env, url, user, id, tail) {
       contents: JSON.parse(source.contents),
       casualPool: JSON.parse(source.casual_pool),
       packsOpened: source.packs_opened,
-      catalogSha: source.catalog_sha,
       expectedRevision: body.expectedRevision,
       operationKey: body.operationKey,
     }, { forceCheckpoint: true });
@@ -382,7 +375,7 @@ export async function loadSharePreviewMeta(env, previewId) {
 export async function loadSharedDeck(env, shareToken) {
   let row = null;
   try {
-    row = await env.DB.prepare(`SELECT d.id, d.mode, d.name, d.description, d.cover, d.share_token, d.revision, d.contents, d.catalog_sha, d.updated_at,
+    row = await env.DB.prepare(`SELECT d.id, d.mode, d.name, d.description, d.cover, d.share_token, d.revision, d.contents, d.updated_at,
         u.display_name AS author,
         p.revision AS preview_revision, p.content_type AS preview_type, p.theme_color AS preview_theme_color, p.updated_at AS preview_updated_at
       FROM decks d
@@ -391,7 +384,7 @@ export async function loadSharedDeck(env, shareToken) {
       WHERE d.share_token = ?`).bind(shareToken).first();
   } catch (error) {
     if (!isMissingPreviewTable(error)) throw error;
-    row = await env.DB.prepare(`SELECT d.id, d.mode, d.name, d.description, d.cover, d.share_token, d.revision, d.contents, d.catalog_sha, d.updated_at,
+    row = await env.DB.prepare(`SELECT d.id, d.mode, d.name, d.description, d.cover, d.share_token, d.revision, d.contents, d.updated_at,
         u.display_name AS author
       FROM decks d
       LEFT JOIN users u ON u.id = d.owner
@@ -476,7 +469,7 @@ export async function decksRoute(request, env, url) {
     let rows;
     try {
       rows = await env.DB.prepare(`SELECT d.id, d.owner, d.mode, d.name, d.description, d.cover, d.share_token,
-          d.revision, d.contents, d.casual_pool, d.packs_opened, d.catalog_sha, d.updated_at,
+          d.revision, d.contents, d.casual_pool, d.packs_opened, d.updated_at,
           p.revision AS preview_revision, p.format AS preview_format
         FROM decks d
         LEFT JOIN deck_previews p ON p.deck_id = d.id
