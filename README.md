@@ -21,6 +21,10 @@ npm ci
 npm run dev
 ```
 
+Fresh databases start at `migrations/0001_baseline.sql`. The production upgrade already preserved existing accounts, decks, history and tournament results. Use a fresh local D1 directory for a new checkout. Do not replay the baseline over a pre-baseline database.
+
+Deck links resolve against the current verified catalog. Atlas retains one catalog, invalidates rendered share previews on revision changes and checks for card updates before sheet export.
+
 For the local Cloudflare Worker and D1 database, copy `.dev.vars.example` to `.dev.vars`, apply migrations, and start the worker:
 
 ```sh

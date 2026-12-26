@@ -6,7 +6,7 @@ import { authRoute, digest, safeReturn } from '../worker/auth.js';
 import { accountsRoute } from '../worker/accounts.js';
 
 function fixture() {
-  const { sql, DB } = createMemoryD1(['0002_accounts.sql', '0011_user_themes.sql', '0006_events.sql', '0012_live_event_names.sql']);
+  const { sql, DB } = createMemoryD1();
   return { sql, env: { DB, APP_ORIGIN: ORIGIN, DISCORD_CLIENT_ID: 'fixture', DISCORD_CLIENT_SECRET: 'fixture' } };
 }
 

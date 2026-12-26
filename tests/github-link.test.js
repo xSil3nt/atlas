@@ -4,9 +4,8 @@ import { githubLinkRoute } from '../worker/github-link.js';
 import { createMemoryD1 } from './d1-helper.js';
 import { ORIGIN, seedAccount, callRoute } from './api-helper.js';
 
-const migrations = ['0002_accounts.sql', '0009_github_links.sql', '0011_user_themes.sql'];
 test('admins can link and disconnect a verified GitHub account using a single-use session-bound state', async () => {
-  const { sql, DB } = createMemoryD1(migrations);
+  const { sql, DB } = createMemoryD1();
   const env = { DB, APP_ORIGIN: ORIGIN, GITHUB_OAUTH_CLIENT_ID: 'client', GITHUB_OAUTH_CLIENT_SECRET: 'secret' };
   const admin = await seedAccount(sql, { id: 'a'.repeat(64), discordId: '100000000000000001', name: 'Admin', role: 'admin', tokenChar: '1' });
   const other = await seedAccount(sql, { id: 'b'.repeat(64), discordId: '100000000000000002', name: 'Other', role: 'admin', tokenChar: '2' });

@@ -1,12 +1,10 @@
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 
-export function createMemoryD1(migrations, { foreignKeys = false } = {}) {
+export function createMemoryD1() {
   const sql = new DatabaseSync(':memory:');
-  if (foreignKeys) sql.exec('PRAGMA foreign_keys = ON');
-  for (const file of migrations) {
-    sql.exec(readFileSync(new URL(`../migrations/${file}`, import.meta.url), 'utf8'));
-  }
+  sql.exec('PRAGMA foreign_keys = ON');
+  sql.exec(readFileSync(new URL('../migrations/0001_baseline.sql', import.meta.url), 'utf8'));
 
   function prepare(query, values = []) {
     return {

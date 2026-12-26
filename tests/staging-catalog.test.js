@@ -10,7 +10,7 @@ import worker from '../worker/index.js';
 const origin = 'https://atlas-v2-sandbox.atlas-fixture.workers.dev';
 
 test('staging mode starts from the bundled catalog without contacting GitHub', async () => {
-  const { DB } = createMemoryD1(['0001_catalog.sql']);
+  const { DB } = createMemoryD1();
   const raw = JSON.parse(readFileSync(new URL('./fixtures/cards-metadata.json', import.meta.url), 'utf8'));
   const catalog = buildCardCatalog(raw, bundledCardUrl);
   const env = {
@@ -24,23 +24,20 @@ test('staging mode starts from the bundled catalog without contacting GitHub', a
   };
   const result = await syncCatalog(env, { request: () => assert.fail('Staging mode contacted GitHub') });
   assert.equal(result.sha, FALLBACK_SHA);
-  assert.equal(result.art_verified, 1);
   assert.equal(JSON.parse(result.catalog).stale, undefined);
   const pinned = JSON.parse(result.catalog);
   assert.equal(pinned.backs.main, '/catalog-art/mainback.png');
   assert.equal((await worker.fetch(new Request(origin + '/api/cards/' + FALLBACK_SHA), env)).status, 404);
-  for (const path of ['/api/cards']) {
-    const url = origin + path;
-    const fresh = await worker.fetch(new Request(url), env);
-    const tag = fresh.headers.get('ETag');
-    assert.equal(fresh.status, 200);
-    for (const condition of [tag, `W/${tag}`, `"old-revision", W/${tag}`, '*']) {
-      const matched = await worker.fetch(new Request(url, { headers: { 'If-None-Match': condition } }), env);
-      assert.equal(matched.status, 304);
-    }
-    const missed = await worker.fetch(new Request(url, { headers: { 'If-None-Match': 'W/"old-revision"' } }), env);
-    assert.equal(missed.status, 200);
+  const url = origin + '/api/cards';
+  const fresh = await worker.fetch(new Request(url), env);
+  const tag = fresh.headers.get('ETag');
+  assert.equal(fresh.status, 200);
+  for (const condition of [tag, `W/${tag}`, `"old-revision", W/${tag}`, '*']) {
+    const matched = await worker.fetch(new Request(url, { headers: { 'If-None-Match': condition } }), env);
+    assert.equal(matched.status, 304);
   }
+  const missed = await worker.fetch(new Request(url, { headers: { 'If-None-Match': 'W/"old-revision"' } }), env);
+  assert.equal(missed.status, 200);
   assert.equal((await worker.fetch(new Request(origin + '/api/admin/cards'), env)).status, 503);
 });
 
@@ -51,7 +48,7 @@ test('staging mode cannot run at the production origin', async () => {
 });
 
 test('rehearsal mode guards production cards repo and production mode syncs live catalog', async () => {
-  const { DB, sql } = createMemoryD1(['0001_catalog.sql', '0002_accounts.sql', '0011_user_themes.sql']);
+  const { DB, sql } = createMemoryD1();
   const raw = JSON.parse(readFileSync(new URL('./fixtures/cards-metadata.json', import.meta.url), 'utf8'));
   const liveSha = 'f'.repeat(40);
   const rehearsalEnv = {
@@ -70,8 +67,9 @@ test('rehearsal mode guards production cards repo and production mode syncs live
 
   const expectedPaths = [...new Set([...raw.cards.map(card => card.path), 'mainback.png', 'resback.png'])];
   const oldSha = 'a'.repeat(40);
-  sql.prepare('INSERT INTO catalog_versions(sha,catalog) VALUES (?, ?)').run(oldSha, '{}');
-  sql.prepare('INSERT INTO catalog_head VALUES (1, ?, 0)').run(oldSha);
+  sql.prepare('INSERT INTO current_catalog(singleton,sha,checked_at,catalog) VALUES (1, ?, 0, ?)').run(oldSha, '{}');
+  sql.prepare("INSERT INTO share_previews(id, content_type, theme_color, image) VALUES (?, 'image/jpeg', '#ffffff', ?)")
+    .run('1'.repeat(24), new Uint8Array([1]));
   const synced = await syncCatalog(prodEnv, {
     request: async url => {
       if (String(url).includes('/git/ref/heads/')) return Response.json({ object: { sha: liveSha } });
@@ -83,8 +81,8 @@ test('rehearsal mode guards production cards repo and production mode syncs live
     },
   });
   assert.equal(synced.sha, liveSha);
-  assert.deepEqual(sql.prepare('SELECT sha FROM catalog_versions').all().map(row => row.sha), [liveSha]);
-  assert.equal(synced.art_verified, 1);
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM share_previews').get().n, 0);
+  assert.deepEqual(sql.prepare('SELECT sha FROM current_catalog').all().map(row => row.sha), [liveSha]);
   const pinned = JSON.parse(synced.catalog);
   assert.ok(pinned.resources[0].url.includes(`/${liveSha}/`));
 });

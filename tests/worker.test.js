@@ -9,7 +9,7 @@ import { createMemoryD1 } from './d1-helper.js';
 const origin = 'http://127.0.0.1:8787';
 
 test('identical sheets reuse hosted uploads, including concurrent requests, and replace missing images', async () => {
-  const { DB } = createMemoryD1(['0010_atlas_uploads.sql']);
+  const { DB } = createMemoryD1();
   const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 42]);
   const request = data => new Request(origin + '/api/atlas-upload', {
     method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: data,
@@ -113,7 +113,7 @@ test('ImgBB upload rejects unexpected hosts and returns 502 on provider failure'
 });
 
 test('Worker routes /og/share/:token.jpg to stored preview bytes and rejects non-GET methods', async () => {
-  const { sql, DB } = createMemoryD1(['0001_catalog.sql', '0002_accounts.sql', '0003_decks.sql', '0007_deck_previews.sql', '0008_preview_format.sql', '0011_user_themes.sql'], { foreignKeys: true });
+  const { sql, DB } = createMemoryD1();
   const userId = '1'.repeat(64);
   const deckId = '2'.repeat(64);
   const shareToken = '3'.repeat(64);
@@ -142,7 +142,7 @@ test('Worker routes /og/share/:token.jpg to stored preview bytes and rejects non
 });
 
 test('Worker uploads stateless share previews via POST /api/share-preview and serves /og/card/:id.jpg', async () => {
-  const { DB } = createMemoryD1(['0001_catalog.sql', '0002_accounts.sql', '0003_decks.sql', '0007_deck_previews.sql', '0008_preview_format.sql', '0011_user_themes.sql'], { foreignKeys: true });
+  const { DB } = createMemoryD1();
   const env = { APP_ORIGIN: origin, DB };
   const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
 

@@ -99,7 +99,7 @@ export default {
           if (deck && !deck.previewRevision) {
             const coverPath = deck.cover || Object.keys(deck.contents?.main || {})[0] || Object.keys(deck.contents?.resource || {})[0];
             if (coverPath) {
-              const head = await env.DB.prepare('SELECT sha FROM catalog_head WHERE singleton = 1').first();
+              const head = await env.DB.prepare('SELECT sha FROM current_catalog WHERE singleton = 1').first();
               if (head) deck.imageUrl = eventArtworkUrl(env, head.sha, coverPath);
             }
           }

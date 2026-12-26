@@ -37,16 +37,7 @@ function makeLegalDeck(mode) {
 }
 
 async function fixture() {
-  const { sql, DB } = createMemoryD1([
-    '0001_catalog.sql',
-    '0002_accounts.sql',
-    '0011_user_themes.sql',
-    '0003_decks.sql',
-    '0004_card_editor.sql',
-    '0005_card_paths.sql',
-    '0006_events.sql',
-    '0012_live_event_names.sql',
-  ], { foreignKeys: true });
+  const { sql, DB } = createMemoryD1();
 
   const actors = {
     admin: await seedAccount(sql, { id: ids.admin, discordId: '100000000000000001', name: 'Host', role: 'admin', tokenChar: 'a' }),
@@ -55,9 +46,8 @@ async function fixture() {
     p3: await seedAccount(sql, { id: ids.p3, discordId: '100000000000000004', name: 'P3', tokenChar: '3' }),
     p4: await seedAccount(sql, { id: ids.p4, discordId: '100000000000000005', name: 'P4', tokenChar: '4' }),
   };
-  sql.prepare('INSERT INTO catalog_versions(sha,catalog) VALUES (?, ?)')
-    .run(sha, JSON.stringify({ ...catalog, artVerified: true }));
-  sql.prepare('INSERT INTO catalog_head(singleton,sha,checked_at) VALUES (1, ?, unixepoch())').run(sha);
+  sql.prepare('INSERT INTO current_catalog(singleton,sha,checked_at,catalog) VALUES (1, ?, unixepoch(), ?)')
+    .run(sha, JSON.stringify({ ...catalog, sha }));
 
   return { sql, actors, env: { DB, APP_ORIGIN: ORIGIN } };
 }

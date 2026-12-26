@@ -15,9 +15,18 @@ import { json } from './http.js';
 const headUrl = `https://api.github.com/repos/${CARDS_OWNER}/${CARDS_REPO}/git/ref/heads/${CARDS_BRANCH}`;
 const treeUrl = `https://api.github.com/repos/${CARDS_OWNER}/${CARDS_REPO}/git/trees/`;
 const githubHeaders = { 'User-Agent': 'Lifestitchr-Atlas' };
-const pruneCatalog = 'DELETE FROM catalog_versions WHERE sha <> (SELECT sha FROM catalog_head WHERE singleton = 1)';
-const headQuery = `SELECT sha, checked_at, catalog, json_extract(catalog, '$.artVerified') AS art_verified
-  FROM catalog_head JOIN catalog_versions USING (sha) WHERE singleton = 1`;
+const headQuery = 'SELECT sha, checked_at, catalog FROM current_catalog WHERE singleton = 1';
+
+async function replaceCatalog(env, sha, catalog, previousSha) {
+  // A slow refresh must not overwrite a newer catalog saved by the editor.
+  await env.DB.prepare(`INSERT INTO current_catalog(singleton, sha, checked_at, catalog)
+    VALUES (1, ?, unixepoch(), ?)
+    ON CONFLICT(singleton) DO UPDATE SET
+      sha = excluded.sha, checked_at = excluded.checked_at, catalog = excluded.catalog
+    WHERE current_catalog.sha = ? OR current_catalog.sha = excluded.sha`)
+    .bind(sha, catalog, previousSha ?? null).run();
+  return env.DB.prepare(headQuery).first();
+}
 
 export function liveEditingEnabled(env) {
   return env.ATLAS_REHEARSAL === '1' && env.ATLAS_LIVE_CARD_EDITOR === '1' && CARDS_REPO !== 'lifestitchr-cards';
@@ -34,7 +43,7 @@ export function eventArtworkUrl(env, sha, path) {
 }
 
 async function fallbackCatalog(env, current) {
-  if (current?.sha === FALLBACK_SHA && current.art_verified === 1) return current;
+  if (current?.sha === FALLBACK_SHA) return current;
   const request = new Request(new URL('/catalog-fallback.json', env.APP_ORIGIN));
   const response = await env.ASSETS.fetch(request);
   if (!response.ok) throw new Error('Fallback catalog asset missing');
@@ -42,15 +51,7 @@ async function fallbackCatalog(env, current) {
   if (data.sha !== FALLBACK_SHA) throw new Error('Fallback catalog revision mismatch');
   catalogFrom(data);
   delete data.stale;
-  const catalog = JSON.stringify({ ...data, artVerified: true });
-  await env.DB.batch([
-    env.DB.prepare(`INSERT INTO catalog_versions(sha, catalog) VALUES (?, ?)
-      ON CONFLICT(sha) DO UPDATE SET catalog = excluded.catalog`).bind(FALLBACK_SHA, catalog),
-    env.DB.prepare(`INSERT INTO catalog_head(singleton, sha, checked_at) VALUES (1, ?, unixepoch())
-      ON CONFLICT(singleton) DO UPDATE SET sha = excluded.sha, checked_at = excluded.checked_at`).bind(FALLBACK_SHA),
-    env.DB.prepare(pruneCatalog),
-  ]);
-  return env.DB.prepare(headQuery).first();
+  return replaceCatalog(env, FALLBACK_SHA, JSON.stringify(data), current?.sha);
 }
 
 async function verifyArt(sha, cards, request, headers = githubHeaders) {
@@ -73,7 +74,7 @@ export async function syncCatalog(env, { force = false, request = fetch, token =
   const current = await env.DB.prepare(headQuery).first();
   if (useBundledCatalog(env)) return fallbackCatalog(env, current);
   if (!force) {
-    if (current?.art_verified === 1 && current.checked_at > Date.now() / 1000 - 60) return current;
+    if (current?.checked_at > Date.now() / 1000 - 60) return current;
     const lease = await env.DB.prepare(`INSERT INTO catalog_sync VALUES (1, unixepoch() + 30)
       ON CONFLICT(singleton) DO UPDATE SET retry_at = excluded.retry_at
       WHERE catalog_sync.retry_at <= unixepoch() RETURNING singleton`).first();
@@ -91,27 +92,15 @@ export async function syncCatalog(env, { force = false, request = fetch, token =
   if (!head.ok) throw new Error('Catalog head unavailable');
   const sha = (await head.json())?.object?.sha;
   if (!isCatalogSha(sha)) throw new Error('Invalid catalog revision');
-  let catalog = current?.sha === sha && current.art_verified === 1 ? current.catalog : null;
-  if (!catalog) {
-    const source = await request(pinnedCardUrl(sha, 'metadata.json'), { headers: githubHeaders, signal: AbortSignal.timeout(5000) });
-    if (!source.ok) throw new Error('Catalog metadata unavailable');
-    const data = buildCardCatalog(await source.json(), path => useBundledCatalog(env) && sha === FALLBACK_SHA
-      ? bundledCardUrl(path) : pinnedCardUrl(sha, path));
-    const cards = catalogFrom(data);
-    await verifyArt(sha, cards, request, apiHeaders);
-    catalog = JSON.stringify({ ...data, sha, artVerified: true });
+  if (current?.sha === sha) {
+    await env.DB.prepare('UPDATE current_catalog SET checked_at = unixepoch() WHERE singleton = 1 AND sha = ?').bind(sha).run();
+    return env.DB.prepare(headQuery).first();
   }
-  const checkedAt = Math.floor(Date.now() / 1000);
-  await env.DB.batch([
-    env.DB.prepare(`INSERT INTO catalog_versions(sha, catalog) VALUES (?, ?)
-      ON CONFLICT(sha) DO UPDATE SET catalog = excluded.catalog
-      WHERE json_extract(catalog_versions.catalog, '$.artVerified') IS NOT 1`).bind(sha, catalog),
-    env.DB.prepare(`INSERT INTO catalog_head(singleton, sha, checked_at) VALUES (1, ?, ?)
-      ON CONFLICT(singleton) DO UPDATE SET sha = excluded.sha, checked_at = excluded.checked_at
-      WHERE catalog_head.sha = ? OR catalog_head.sha = excluded.sha`).bind(sha, checkedAt, current?.sha ?? null),
-    env.DB.prepare(pruneCatalog),
-  ]);
-  return env.DB.prepare(headQuery).first();
+  const source = await request(pinnedCardUrl(sha, 'metadata.json'), { headers: githubHeaders, signal: AbortSignal.timeout(5000) });
+  if (!source.ok) throw new Error('Catalog metadata unavailable');
+  const data = buildCardCatalog(await source.json(), path => pinnedCardUrl(sha, path));
+  await verifyArt(sha, catalogFrom(data), request, apiHeaders);
+  return replaceCatalog(env, sha, JSON.stringify({ ...data, sha }), current?.sha);
 }
 
 export async function latestCatalogRecord(env) {

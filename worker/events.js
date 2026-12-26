@@ -213,7 +213,7 @@ export async function loadEventPreview(env, eventId) {
         } catch {}
       }
       if (championCardPath) {
-        const head = await env.DB.prepare('SELECT sha FROM catalog_head WHERE singleton = 1').first();
+        const head = await env.DB.prepare('SELECT sha FROM current_catalog WHERE singleton = 1').first();
         catalogSha = head?.sha || null;
         if (catalogSha) imageUrl = eventArtworkUrl(env, catalogSha, championCardPath);
       }
@@ -434,12 +434,11 @@ async function startEvent(request, env, eventId) {
       WHERE id = ? AND status = 'open'`).bind(eventId),
     env.DB.prepare('DELETE FROM event_matches WHERE event_id = ?').bind(eventId),
     ...bracket.matches.map(match => env.DB.prepare(`INSERT INTO event_matches(
-        event_id, match_id, bracket, round, position, player1_id, player2_id, p1_pick, p2_pick, winner_id, status
+        event_id, match_id, player1_id, player2_id, p1_pick, p2_pick, winner_id, status
       )
-      SELECT ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?
+      SELECT ?, ?, ?, ?, NULL, NULL, ?, ?
       WHERE EXISTS (SELECT 1 FROM events WHERE id = ? AND status = 'live')`)
-      .bind(eventId, match.matchId, match.bracket, match.round, match.position,
-        match.player1Id, match.player2Id, match.winnerId, match.status, eventId)),
+      .bind(eventId, match.matchId, match.player1Id, match.player2Id, match.winnerId, match.status, eventId)),
   ]);
   if (writes[0].meta.changes !== 1) throw new HttpError(409, 'This tournament has already started.');
   return json(await buildDetailPayload(env, eventId, admin));
