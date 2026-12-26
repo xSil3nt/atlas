@@ -1,4 +1,4 @@
-const CACHE_NAME = 'atlas-shell-v3';
+const CACHE_NAME = 'atlas-shell-v4';
 const PRECACHE_URLS = [
   '/',
   '/favicon.ico',
@@ -94,7 +94,7 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  if (path === '/api/cards') {
+  if (path === '/api/cards' && !url.searchParams.has('current')) {
     event.respondWith(networkFirst(request));
     return;
   }

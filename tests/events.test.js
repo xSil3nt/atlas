@@ -201,6 +201,9 @@ test('Limited tournament: packs unlock on start, deck locks on submit, match rep
       assert.equal(res.status, 200);
       const packData = await res.json();
       assert.equal(packData.pack.length, 12);
+      assert.ok(packData.pack.every(card => card.url && card.name && card.slotRole));
+      const stored = f.sql.prepare('SELECT packs FROM event_players WHERE event_id=? AND user_id=?').get(eventId, ids[actor]);
+      assert.deepEqual(Object.keys(JSON.parse(stored.packs)[i][0]).sort(), ['path', 'slotRole']);
       assert.equal(packData.packsOpened, i + 1);
     }
     assert.equal((await call(f, `/api/events/${eventId}/packs/open`, actor, 'POST')).status, 409);

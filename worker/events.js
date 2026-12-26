@@ -467,10 +467,11 @@ async function openTournamentPack(request, env, eventId) {
   if (!player) throw new HttpError(403, 'Join this tournament before opening packs.');
   if (player.deck_submitted_at != null) throw new HttpError(409, 'Your Limited deck is already locked.');
 
+  const { sha, catalog } = await getLiveCatalog(env);
+  const cards = catalogCards(env, catalog, sha);
   if (!player.packs) {
-    const { sha, catalog } = await getLiveCatalog(env);
-    const cards = catalogCards(env, catalog, sha);
-    const rolled = Array.from({ length: eventRow.pack_count }, () => makePack(cards, randomFraction));
+    const rolled = Array.from({ length: eventRow.pack_count }, () => makePack(cards, randomFraction)
+      .map(({ path, slotRole }) => ({ path, slotRole })));
     await env.DB.prepare(`UPDATE event_players SET packs = ?
       WHERE event_id = ? AND user_id = ? AND packs IS NULL`)
       .bind(JSON.stringify(rolled), eventId, user.id).run();
@@ -484,6 +485,13 @@ async function openTournamentPack(request, env, eventId) {
     throw new HttpError(409, 'All tournament packs have been opened.');
   }
 
+  const byPath = new Map(cards.map(card => [card.path, card]));
+  const pack = packs[index].map(({ path, slotRole }) => {
+    const card = byPath.get(path);
+    if (!card) throw new HttpError(409, 'A card in this pack is no longer available. Contact the tournament host.');
+    return { ...card, slotRole };
+  });
+
   const updated = await env.DB.prepare(`UPDATE event_players SET packs_opened = packs_opened + 1
     WHERE event_id = ? AND user_id = ? AND packs_opened = ? AND deck_submitted_at IS NULL
       AND EXISTS (SELECT 1 FROM events WHERE id = ? AND status = 'live')
@@ -491,7 +499,7 @@ async function openTournamentPack(request, env, eventId) {
   if (!updated) throw new HttpError(409, 'Could not open pack. Refresh and try again.');
 
   return json({
-    pack: packs[index],
+    pack,
     index,
     packsOpened: updated.packs_opened,
     packCount: eventRow.pack_count,

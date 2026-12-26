@@ -1262,6 +1262,15 @@ async function copyOpenedPool() {
   }
 }
 
+async function checkCurrentCards(catalog) {
+  const response = await fetch('/api/cards?current=1', { cache: 'no-store', signal: AbortSignal.timeout(10000) });
+  if (!response.ok) throw new Error('Could not verify the latest cards. Reconnect and try again.');
+  const latest = await response.json();
+  if (!catalog || catalog.stale || latest.stale || latest.sha !== catalog.sha) {
+    throw new Error('Cards have changed. Reload Atlas to use the latest version.');
+  }
+}
+
 async function uploadAtlasAndCopyLink(imageUrls, backUrl, btnId, sheetName) {
   const btn = btnId ? document.getElementById(btnId) : null;
   const origText = btn?.textContent;
@@ -1273,6 +1282,7 @@ async function uploadAtlasAndCopyLink(imageUrls, backUrl, btnId, sheetName) {
 
   let blob;
   try {
+    await checkCurrentCards(allCards);
     blob = await buildAtlasBlob(imageUrls, backUrl);
     const res = await fetch("/api/atlas-upload", {
       method: "POST",
@@ -2115,6 +2125,7 @@ async function mountAtlasPage(catalog) {
     }
     if (type === 'share') {
       document.title = 'Shared Deck · Lifestitchr Atlas';
+      await checkCurrentCards(catalog);
       const { mountSharedDeck } = await import('./shared/shared-deck.js');
       await mountSharedDeck(page, {
         path,
