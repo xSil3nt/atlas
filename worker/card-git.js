@@ -68,7 +68,7 @@ export async function createInstallationToken(env, { fetchImpl = fetch, now = Da
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok || typeof result.token !== 'string') throw githubError(response, result);
-  return { token: result.token, expiresAt: result.expires_at };
+  return { token: result.token };
 }
 
 function githubError(response, body) {
@@ -225,7 +225,7 @@ export async function prepareCardCommit({ token, baseSha, changes, message, auth
     method: 'POST',
     body: commitBody,
   });
-  return { baseSha, commitSha: commit.sha, treeSha: tree.sha, message: message.trim() };
+  return { commitSha: commit.sha };
 }
 
 export async function advanceCardRef(token, commitSha, { fetchImpl = fetch } = {}) {

@@ -662,7 +662,6 @@ export function mountCardEditor({
     } catch (error) {
       if (error.status === 409 || error.currentSha) {
         setStatus(formStatus, 'Catalog changed remotely. Refresh before saving.', 'conflict');
-        refresh.dataset.serverHead = error.currentSha ?? error.data?.currentSha ?? '';
       } else setStatus(formStatus, error.message || 'Save failed.', 'error');
       save.disabled = false;
     }

@@ -89,11 +89,16 @@ async function savedDeckReferences(env, paths) {
   return { deckReferences: references, deckReferencesComplete: complete };
 }
 
+function expireOperations(env, userId) {
+  return env.DB.prepare('DELETE FROM card_editor_operations WHERE actor = ? AND expires_at < unixepoch() - 2592000')
+    .bind(userId).run();
+}
+
 async function uploadImage(request, env) {
   if (request.method !== 'POST') throw new HttpError(405, 'Use POST to upload card art.', { Allow: 'POST' });
   if (request.headers.get('Origin') !== env.APP_ORIGIN) throw new HttpError(403, 'Open Atlas to upload card art.');
   const user = await requireUser(request, env, { admin: true, write: true });
-  await env.DB.prepare('DELETE FROM card_editor_operations WHERE actor = ? AND expires_at < unixepoch() - 2592000').bind(user.id).run();
+  await expireOperations(env, user.id);
   const operationId = request.headers.get('X-Atlas-Operation') ?? '';
   const baseSha = request.headers.get('X-Atlas-Base-SHA') ?? '';
   const path = request.headers.get('X-Atlas-Path') ?? '';
@@ -108,10 +113,9 @@ async function uploadImage(request, env) {
   const actualHash = await sha256Hex(bytes);
   if (actualHash !== expectedHash) throw new HttpError(422, 'The uploaded image checksum does not match.');
 
-  const existing = await env.DB.prepare('SELECT base_sha, status, expires_at, result FROM card_editor_operations WHERE actor = ? AND operation_id = ?')
+  const existing = await env.DB.prepare('SELECT base_sha, status, expires_at FROM card_editor_operations WHERE actor = ? AND operation_id = ?')
     .bind(user.id, operationId).first();
-  if (existing && (existing.expires_at <= Date.now() / 1000 || existing.base_sha !== baseSha || existing.status !== 'uploading'
-    || existing.result !== null)) {
+  if (existing && (existing.expires_at <= Date.now() / 1000 || existing.base_sha !== baseSha || existing.status !== 'uploading')) {
     throw new HttpError(409, 'This operation is expired or already being saved. Start a new save.');
   }
   await env.DB.prepare(`INSERT INTO card_editor_operations(actor, operation_id, base_sha, status)
@@ -156,7 +160,7 @@ async function recordAudit(env, actor, operationId, baseSha, commitSha) {
 }
 
 async function reconcile(env, actor, operationId, candidateSha) {
-  const record = await env.DB.prepare('SELECT status, base_sha FROM card_editor_operations WHERE actor = ? AND operation_id = ?')
+  const record = await env.DB.prepare('SELECT base_sha FROM card_editor_operations WHERE actor = ? AND operation_id = ?')
     .bind(actor, operationId).first();
   const token = (await createInstallationToken(env)).token;
   let currentSha = await head(token);
@@ -229,9 +233,6 @@ async function commitPreparedChanges(env, user, body) {
   const op = await env.DB.prepare('SELECT * FROM card_editor_operations WHERE actor = ? AND operation_id = ?').bind(user.id, operationId).first();
   if (!op || op.expires_at <= Date.now() / 1000 || op.base_sha !== body.baseSha) {
     throw new HttpError(409, 'The image upload operation expired. Start a new save.');
-  }
-  if (op.result != null) {
-    throw new HttpError(409, 'This operation ID belongs to a different editor action.');
   }
   if (op.payload_hash && op.payload_hash !== hash) {
     throw new HttpError(409, 'This operation ID was already used for different changes.');
@@ -336,7 +337,7 @@ async function saveChanges(request, env) {
   if (request.method !== 'POST') throw new HttpError(405, 'Use POST to save card changes.', { Allow: 'POST' });
   if (request.headers.get('Origin') !== env.APP_ORIGIN) throw new HttpError(403, 'Open Atlas to save card changes.');
   const user = await requireUser(request, env, { admin: true, write: true });
-  await env.DB.prepare('DELETE FROM card_editor_operations WHERE actor = ? AND expires_at < unixepoch() - 2592000').bind(user.id).run();
+  await expireOperations(env, user.id);
   const body = await bodyJson(request, 3 * 1024 * 1024);
   return json(await commitPreparedChanges(env, user, body));
 }
