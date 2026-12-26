@@ -126,8 +126,8 @@ export function buildDeckPreviewMeta(deck, origin, pathname) {
   }
 
   const customPreview = deck ? customPreviewUrl(deck, origin) : null;
-  let imageUrl = null;
-  let imageAlt = null;
+  let imageUrl;
+  let imageAlt;
   let cardType = 'summary';
   let imageWidth = null;
   let imageHeight = null;

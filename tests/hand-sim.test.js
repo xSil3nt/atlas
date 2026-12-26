@@ -74,7 +74,6 @@ test('createHandSession deals opening hands, preserves exact cards on mulligans,
   assert.equal(state.mainRemaining, 4);
   assert.equal(state.resourceDrawn.length, 2);
   assert.equal(state.resourceRemaining, 4);
-  assert.equal(state.mainHand.at(-1).drawnTurn, 2);
 
   // Live odds reflect remaining copies / remaining deck
   const odds = session.getDrawOdds('main');

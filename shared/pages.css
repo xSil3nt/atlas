@@ -277,13 +277,6 @@ body > header:has(#atlas-menu[open]) { z-index: 95; }
 .atlas-panel th { color: var(--muted); font-weight: 500; font-size: .8rem; }
 .atlas-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-block: .55rem; }
 
-.atlas-card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: 1rem 1.1rem;
-}
-
 .atlas-pill {
   display: inline-flex;
   align-items: center;
@@ -933,9 +926,6 @@ body > header:has(#atlas-menu[open]) { z-index: 95; }
 
 .atlas-deck-card-name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: .86rem; }
 .atlas-deck-card-count { color: var(--accent-hover); font-weight: 700; font-variant-numeric: tabular-nums; }
-.atlas-deck-diff { font-size: .72rem; font-weight: 600; padding: .1rem .4rem; border-radius: var(--radius-full); }
-.atlas-deck-diff[data-sign="pos"] { background: var(--success-soft); color: var(--success); }
-.atlas-deck-diff[data-sign="neg"] { background: var(--danger-soft); color: var(--danger); }
 
 .admin-accounts-header {
   display: flex;

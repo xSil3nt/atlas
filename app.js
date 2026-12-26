@@ -1897,7 +1897,7 @@ function enterTournamentMode({ event, me }) {
   inventory = event.mode === 'pack' ? { ...(me?.inventory || {}) } : {};
   packsOpened = event.mode === 'pack' ? (me?.packsOpened || 0) : 0;
 
-  let draft = null;
+  let draft;
   try {
     draft = JSON.parse(sessionStorage.getItem(`atlas-tournament-draft:${event.id}`) || 'null');
   } catch {
@@ -2193,7 +2193,6 @@ document.addEventListener("DOMContentLoaded", () => {
       attachPreview: attachPreviewListeners, openCardPreview: showMobilePreview,
       onActiveDeckChange: updateActiveDeckBar,
       onOpen: message => showToast(message, 'success'),
-      onNavigate: navigateTo,
     });
     setSignoutHandler(deckLibrary);
     document.getElementById('active-deck-detach')?.addEventListener('click', () => {

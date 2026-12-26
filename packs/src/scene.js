@@ -13,7 +13,6 @@ const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 import { D, stackFront, PACK_ATLAS } from './dimensions.js';
 const W = D.width, H = D.height, CW = D.cardWidth, CH = D.cardHeight;
 // Clear the pouch's bounding sphere for every possible rotation.
-export const PACK_BACKDROP_Z = -4;
 
 export async function nextPackFrom({ getNextPack, factory }) {
   const pack = getNextPack ? await getNextPack() : factory(true);

@@ -1,6 +1,6 @@
 import { repoUrl } from '../../shared/cards-source.js';
 
-export { CARDS_BASE, repoUrl } from '../../shared/cards-source.js';
+export { repoUrl } from '../../shared/cards-source.js';
 
 export const rarities = ['Common', 'Peculiar', 'Exceptional', 'Ingenious'];
 export const CATALOG_URL = '/api/cards';

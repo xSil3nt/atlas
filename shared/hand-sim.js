@@ -87,7 +87,7 @@ export function createHandSession({
   function drawFrom(library, target, count) {
     const drawn = [];
     for (let i = 0; i < count && library.length > 0; i += 1) {
-      const next = { ...library.shift(), drawnTurn: turn };
+      const next = library.shift();
       target.push(next);
       drawn.push(next);
     }

@@ -45,7 +45,6 @@
   --radius-full: 999px;
 
   --shadow-card: 0 8px 32px rgba(0, 0, 0, 0.45);
-  --shadow-glow: 0 0 24px var(--accent-glow);
 
   --c-bl: #f4956a;
   --c-h:  #dc2626;
@@ -62,9 +61,6 @@
   --card-art-radius: 5% / 4%;
   --card-preview-zoom: 1.018;
   --preview-panel-overlap: 36px;
-
-  --bp-compact: 1024px;
-  --bp-narrow: 600px;
 }
 
 :root[data-theme-scheme="light"] {

@@ -927,7 +927,7 @@ export function mountDeckLibrary({
         if (/changed elsewhere|revision|conflict/i.test(error.message || '')) {
           if (error.data?.current) cloudDecks = [error.data.current, ...cloudDecks.filter(deck => deck.id !== error.data.current.id)];
           const latest = [...pending].reverse().find(value => value.kind === 'patch' && value.deckId === item.deckId) || item;
-          conflicts.push({ ...latest.localDeck, id: `conflict-${latest.key}`, deckId: item.deckId, source: 'conflict', pendingKey: latest.key, conflictMessage: error.message });
+          conflicts.push({ ...latest.localDeck, id: `conflict-${latest.key}`, deckId: item.deckId, source: 'conflict', conflictMessage: error.message });
           pending = pending.filter(value => !(value.kind === 'patch' && value.deckId === item.deckId));
         }
         break;

@@ -66,7 +66,7 @@ export function sortCatalogCards(cards, { sort = 'resource', reversed = false, g
       return reversed ? -order : order;
     }
 
-    let order = 0;
+    let order;
     switch (sort) {
       case 'amount': {
         const aCopies = getOwned(a);
