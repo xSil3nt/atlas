@@ -6,7 +6,7 @@ import { authRoute, digest, safeReturn } from '../worker/auth.js';
 import { accountsRoute } from '../worker/accounts.js';
 
 function fixture() {
-  const { sql, DB } = createMemoryD1(['0002_accounts.sql', '0011_user_themes.sql']);
+  const { sql, DB } = createMemoryD1(['0002_accounts.sql', '0011_user_themes.sql', '0006_events.sql', '0012_live_event_names.sql']);
   return { sql, env: { DB, APP_ORIGIN: ORIGIN, DISCORD_CLIENT_ID: 'fixture', DISCORD_CLIENT_SECRET: 'fixture' } };
 }
 
@@ -88,9 +88,8 @@ test('admin can change account roles without status and cannot demote the last a
   assert.equal(demote.status, 200);
   assert.deepEqual(await demote.json(), { id: target.id, role: 'user' });
 
-  const auditRes = await callRoute(accountsRoute, env, `/api/admin/account-audit?account=${target.id}`, { auth: admin });
-  assert.equal(auditRes.status, 200);
-  const { entries } = await auditRes.json();
+  const entries = sql.prepare("SELECT details FROM audit WHERE subject = ? AND action = 'account access'")
+    .all(target.id).map(row => ({ details: JSON.parse(row.details) }));
   assert.equal(entries.length, 2);
   for (const entry of entries) {
     assert.equal('status' in entry.details, false);
@@ -153,30 +152,16 @@ test('admin can delete another active account and cannot delete the last admin',
   assert.equal(sql.prepare('SELECT status FROM users WHERE id = ?').get(admin.id).status, 'active');
 });
 
-test('self deletion erases player account while guarding the last active admin', async () => {
-  const { sql, env } = fixture();
-  const admin = await seedAccount(sql, { id: 'a'.repeat(64), discordId: '100000000000000001', name: 'Host', role: 'admin', tokenChar: '1' });
-  const player = await seedAccount(sql, { id: 'b'.repeat(64), discordId: '200000000000000002', name: 'Player', role: 'user', tokenChar: '2' });
-
-  const selfDeleted = await callRoute(accountsRoute, env, '/api/account', {
-    method: 'DELETE', auth: player, body: { confirm: 'delete' },
-  });
-  assert.equal(selfDeleted.status, 200);
-  assert.deepEqual(await selfDeleted.json(), { user: null });
-  const playerRow = sql.prepare('SELECT discord_id, display_name, avatar, status FROM users WHERE id = ?').get(player.id);
-  assert.deepEqual({ ...playerRow }, { discord_id: null, display_name: 'Deleted player', avatar: null, status: 'deleted' });
-  assert.equal(sql.prepare('SELECT count(*) AS n FROM sessions WHERE user_id = ?').get(player.id).n, 0);
-
-  const lastAdminSelf = await callRoute(accountsRoute, env, '/api/account', {
-    method: 'DELETE', auth: admin, body: { confirm: 'delete' },
-  });
-  assert.equal(lastAdminSelf.status, 409);
-  assert.deepEqual({ ...sql.prepare('SELECT role, status FROM users WHERE id = ?').get(admin.id) }, { role: 'admin', status: 'active' });
+test('retired account endpoints no longer handle requests', async () => {
+  const { env } = fixture();
+  for (const [path, method] of [['/api/account', 'DELETE'], ['/api/account/export', 'GET'], ['/api/admin/account-audit', 'GET']]) {
+    assert.equal(await callRoute(accountsRoute, env, path, { method }), undefined);
+  }
 });
 
 test('account theme preference saves presets and custom palettes, validates input, and clears on delete', async () => {
   const { sql, env } = fixture();
-  await seedAccount(sql, { id: 'a'.repeat(64), discordId: '100000000000000001', name: 'Host', role: 'admin', tokenChar: '1' });
+  const admin = await seedAccount(sql, { id: 'a'.repeat(64), discordId: '100000000000000001', name: 'Host', role: 'admin', tokenChar: '1' });
   const player = await seedAccount(sql, { id: 'b'.repeat(64), discordId: '200000000000000002', name: 'Player', role: 'user', tokenChar: '2' });
 
   const presetRes = await callRoute(accountsRoute, env, '/api/account', {
@@ -223,8 +208,8 @@ test('account theme preference saves presets and custom palettes, validates inpu
   });
   assert.equal(emptyPatch.status, 400);
 
-  const deleted = await callRoute(accountsRoute, env, '/api/account', {
-    method: 'DELETE', auth: player, body: { confirm: 'delete' },
+  const deleted = await callRoute(accountsRoute, env, '/api/admin/accounts/' + player.id, {
+    method: 'DELETE', auth: admin, body: { confirm: 'delete' },
   });
   assert.equal(deleted.status, 200);
   assert.equal(sql.prepare('SELECT theme FROM users WHERE id = ?').get(player.id).theme, null);

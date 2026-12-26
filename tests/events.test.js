@@ -251,7 +251,7 @@ test('Limited tournament: packs unlock on start, deck locks on submit, match rep
   assert.equal(done.event.status, 'completed');
 });
 
-test('signup deadline, close/reopen, leave re-compacts seeds, account export and erasure', async () => {
+test('signup deadline, close/reopen, leave re-compacts seeds, admin account erasure', async () => {
   const f = await fixture();
   const future = Math.floor(Date.now() / 1000) + 3600;
   const created = await (await call(f, '/api/events', 'admin', 'POST', {
@@ -268,11 +268,6 @@ test('signup deadline, close/reopen, leave re-compacts seeds, account export and
   assert.equal(detail.players.length, 1);
   assert.equal(detail.players[0].seed, 1);
 
-  // Account export includes event_players
-  const exported = await (await call(f, '/api/account/export', 'p2', 'GET', undefined, accountsRoute)).json();
-  assert.equal(exported.events.length, 1);
-  assert.equal(exported.events[0].title, 'Anarchy Night');
-
   // Expired signup_closes_at blocks join until admin reopens
   f.sql.prepare('UPDATE events SET signup_closes_at = unixepoch() - 10 WHERE id = ?').run(eventId);
   assert.equal((await call(f, `/api/events/${eventId}/join`, 'p1', 'POST')).status, 409);
@@ -280,7 +275,7 @@ test('signup deadline, close/reopen, leave re-compacts seeds, account export and
   assert.equal((await call(f, `/api/events/${eventId}/join`, 'p1', 'POST')).status, 201);
 
   // Deleting account removes open event signup
-  assert.equal((await call(f, '/api/account', 'p1', 'DELETE', { confirm: 'delete' }, accountsRoute)).status, 200);
+  assert.equal((await call(f, '/api/admin/accounts/' + ids.p1, 'admin', 'DELETE', { confirm: 'delete' }, accountsRoute)).status, 200);
   detail = await (await call(f, `/api/events/${eventId}`, 'admin')).json();
   assert.equal(detail.players.some(p => p.userId === ids.p1), false);
 
