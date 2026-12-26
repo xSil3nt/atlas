@@ -29,10 +29,6 @@ function toUint8Array(value) {
   return new Uint8Array();
 }
 
-function isMissingPreviewTable(error) {
-  return /no such table:\s*(?:deck_previews|share_previews)/i.test(String(error?.message || error || ''));
-}
-
 function readPreviewUploadHeaders(request) {
   const contentType = request.headers.get('Content-Type')?.split(';')[0]?.trim().toLowerCase();
   if (contentType !== 'image/jpeg' && contentType !== 'image/png') {
@@ -253,17 +249,15 @@ async function mutateDeck(env, user, id, body, { forceCheckpoint = false } = {})
   return json({ deck: result });
 }
 
-async function routeOwned(request, env, url, user, id, tail) {
+async function routeOwned(request, env, user, id, tail) {
   const row = await env.DB.prepare(ownDeck).bind(id, user.id).first();
   if (!row) throw new HttpError(404, 'Deck not found.');
   if (!tail && request.method === 'GET') return json({ deck: deckView(row) });
   if (!tail && request.method === 'PATCH') {
-    await requireUser(request, env, { write: true });
     const body = await bodyJson(request, 96_000);
     return mutateDeck(env, user, id, body);
   }
   if (!tail && request.method === 'DELETE') {
-    await requireUser(request, env, { write: true });
     await env.DB.prepare('DELETE FROM decks WHERE id=? AND owner=?').bind(id, user.id).run();
     return json({ deleted: true });
   }
@@ -277,7 +271,6 @@ async function routeOwned(request, env, url, user, id, tail) {
     })) });
   }
   if (tail === 'restore' && request.method === 'POST') {
-    await requireUser(request, env, { write: true });
     const body = await bodyJson(request);
     const source = await env.DB.prepare(`SELECT revision, mode, name, description, cover, contents, casual_pool, packs_opened
       FROM deck_versions WHERE deck_id=? AND revision=?`).bind(id, body.revision).first();
@@ -295,13 +288,11 @@ async function routeOwned(request, env, url, user, id, tail) {
     }, { forceCheckpoint: true });
   }
   if (tail === 'copy' && request.method === 'POST') {
-    await requireUser(request, env, { write: true });
     const body = await bodyJson(request);
     return createDeck(env, user, { ...deckView(row), ...body, mode: body.mode ?? row.mode, operationKey: body.operationKey,
       contents: body.contents ?? JSON.parse(row.contents), casualPool: body.casualPool ?? JSON.parse(row.casual_pool), importKey: null });
   }
   if (tail === 'preview' && request.method === 'PUT') {
-    await requireUser(request, env, { write: true });
     const { contentType, themeColor: headerColor } = readPreviewUploadHeaders(request);
     const rawRev = request.headers.get('X-Atlas-Deck-Revision');
     let targetRevision = row.revision;
@@ -357,39 +348,24 @@ export async function uploadSharePreview(request, env) {
 
 export async function loadSharePreviewMeta(env, previewId) {
   if (!env.DB || typeof previewId !== 'string' || !/^[a-f0-9]{24}$/.test(previewId)) return null;
-  try {
-    const row = await env.DB.prepare('SELECT id, content_type, theme_color FROM share_previews WHERE id = ?')
-      .bind(previewId).first();
-    if (!row) return null;
-    return {
-      sharePreviewId: row.id,
-      previewType: row.content_type,
-      previewThemeColor: row.theme_color,
-    };
-  } catch (error) {
-    if (isMissingPreviewTable(error)) return null;
-    throw error;
-  }
+  const row = await env.DB.prepare('SELECT id, content_type, theme_color FROM share_previews WHERE id = ?')
+    .bind(previewId).first();
+  if (!row) return null;
+  return {
+    sharePreviewId: row.id,
+    previewType: row.content_type,
+    previewThemeColor: row.theme_color,
+  };
 }
 
 export async function loadSharedDeck(env, shareToken) {
-  let row = null;
-  try {
-    row = await env.DB.prepare(`SELECT d.id, d.mode, d.name, d.description, d.cover, d.share_token, d.revision, d.contents, d.updated_at,
-        u.display_name AS author,
-        p.revision AS preview_revision, p.content_type AS preview_type, p.theme_color AS preview_theme_color, p.updated_at AS preview_updated_at
-      FROM decks d
-      LEFT JOIN users u ON u.id = d.owner
-      LEFT JOIN deck_previews p ON p.deck_id = d.id
-      WHERE d.share_token = ?`).bind(shareToken).first();
-  } catch (error) {
-    if (!isMissingPreviewTable(error)) throw error;
-    row = await env.DB.prepare(`SELECT d.id, d.mode, d.name, d.description, d.cover, d.share_token, d.revision, d.contents, d.updated_at,
-        u.display_name AS author
-      FROM decks d
-      LEFT JOIN users u ON u.id = d.owner
-      WHERE d.share_token = ?`).bind(shareToken).first();
-  }
+  const row = await env.DB.prepare(`SELECT d.id, d.mode, d.name, d.description, d.cover, d.share_token, d.revision, d.contents, d.updated_at,
+      u.display_name AS author,
+      p.revision AS preview_revision, p.content_type AS preview_type, p.theme_color AS preview_theme_color, p.updated_at AS preview_updated_at
+    FROM decks d
+    LEFT JOIN users u ON u.id = d.owner
+    LEFT JOIN deck_previews p ON p.deck_id = d.id
+    WHERE d.share_token = ?`).bind(shareToken).first();
   return row ? shareView(row) : null;
 }
 
@@ -402,15 +378,10 @@ export async function serveDeckPreviewImage(request, env, ctx, shareToken) {
   const cacheKey = url.searchParams.has('v') && cache ? new Request(url.href, { method: 'GET' }) : null;
   return serveCachedPreviewResponse(request, cacheKey, cache, ctx, async () => {
     if (!env.DB) return null;
-    let row = null;
-    try {
-      row = await env.DB.prepare(`SELECT p.image, p.content_type, p.revision, p.updated_at
-        FROM decks d
-        JOIN deck_previews p ON p.deck_id = d.id
-        WHERE d.share_token = ?`).bind(shareToken).first();
-    } catch (error) {
-      if (!isMissingPreviewTable(error)) throw error;
-    }
+    const row = await env.DB.prepare(`SELECT p.image, p.content_type, p.revision, p.updated_at
+      FROM decks d
+      JOIN deck_previews p ON p.deck_id = d.id
+      WHERE d.share_token = ?`).bind(shareToken).first();
     if (!row?.image) return null;
     const versionTag = `${row.revision}-${row.updated_at}`;
     const isImmutable = url.searchParams.get('v') === versionTag;
@@ -433,13 +404,8 @@ export async function serveSharePreviewImage(request, env, ctx, previewId) {
   const cacheKey = cache ? new Request(url.href, { method: 'GET' }) : null;
   return serveCachedPreviewResponse(request, cacheKey, cache, ctx, async () => {
     if (!env.DB || !/^[a-f0-9]{24}$/.test(previewId)) return null;
-    let row = null;
-    try {
-      row = await env.DB.prepare('SELECT image, content_type FROM share_previews WHERE id = ?')
-        .bind(previewId).first();
-    } catch (error) {
-      if (!isMissingPreviewTable(error)) throw error;
-    }
+    const row = await env.DB.prepare('SELECT image, content_type FROM share_previews WHERE id = ?')
+      .bind(previewId).first();
     if (!row?.image) return null;
     return {
       image: row.image,
@@ -460,36 +426,27 @@ export async function decksRoute(request, env, url) {
     return json({ deck });
   }
   if (!path.startsWith('/api/decks')) return undefined;
-  const user = await requireUser(request, env);
+  const user = await requireUser(request, env, { write: request.method !== 'GET' });
   if (path === '/api/decks' && request.method === 'GET') {
     const after = url.searchParams.get('after');
     const cursor = /^(\d{1,12}):([a-f0-9]{64})$/.exec(after || '');
     if (after && !cursor) throw new HttpError(400, 'Invalid deck cursor.');
     const time = cursor ? Number(cursor[1]) : Number.MAX_SAFE_INTEGER;
-    let rows;
-    try {
-      rows = await env.DB.prepare(`SELECT d.id, d.owner, d.mode, d.name, d.description, d.cover, d.share_token,
-          d.revision, d.contents, d.casual_pool, d.packs_opened, d.updated_at,
-          p.revision AS preview_revision, p.format AS preview_format
-        FROM decks d
-        LEFT JOIN deck_previews p ON p.deck_id = d.id
-        WHERE d.owner = ?
-          AND (d.updated_at < ? OR (d.updated_at = ? AND d.id > ?))
-        ORDER BY d.updated_at DESC, d.id LIMIT 50`).bind(user.id, time, time, cursor?.[2] ?? '').all();
-    } catch (error) {
-      if (!isMissingPreviewTable(error)) throw error;
-      rows = await env.DB.prepare(`SELECT * FROM decks WHERE owner=?
-        AND (updated_at < ? OR (updated_at = ? AND id > ?))
-        ORDER BY updated_at DESC, id LIMIT 50`).bind(user.id, time, time, cursor?.[2] ?? '').all();
-    }
+    const rows = await env.DB.prepare(`SELECT d.id, d.owner, d.mode, d.name, d.description, d.cover, d.share_token,
+        d.revision, d.contents, d.casual_pool, d.packs_opened, d.updated_at,
+        p.revision AS preview_revision, p.format AS preview_format
+      FROM decks d
+      LEFT JOIN deck_previews p ON p.deck_id = d.id
+      WHERE d.owner = ?
+        AND (d.updated_at < ? OR (d.updated_at = ? AND d.id > ?))
+      ORDER BY d.updated_at DESC, d.id LIMIT 50`).bind(user.id, time, time, cursor?.[2] ?? '').all();
     const last = rows.results.at(-1);
     return json({ decks: rows.results.map(deckView), after: rows.results.length === 50 ? `${last.updated_at}:${last.id}` : null });
   }
   if (path === '/api/decks' && request.method === 'POST') {
-    await requireUser(request, env, { write: true });
     return createDeck(env, user, await bodyJson(request, 96_000));
   }
   const match = /^\/api\/decks\/([a-f0-9]{64})(?:\/(versions|restore|copy|preview))?$/.exec(path);
   if (!match) throw new HttpError(404, 'Not found.');
-  return routeOwned(request, env, url, user, match[1], match[2] || null);
+  return routeOwned(request, env, user, match[1], match[2] || null);
 }
