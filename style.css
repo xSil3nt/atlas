@@ -2295,7 +2295,6 @@ button:focus-visible { outline: 2px solid var(--accent-hover); outline-offset: 3
 }
 
 body[data-tournament="true"] #atlas-modes,
-body[data-tournament="true"] #save-current-deck,
 body[data-tournament="true"] #share-btn,
 body[data-tournament="true"] #clear-packs-btn,
 body[data-tournament="true"] #active-deck-bar {

@@ -1115,7 +1115,7 @@ export function mountDeckLibrary({
     return false;
   }
 
-  async function saveCurrent() {
+  async function saveCurrent(copyOnly) {
     cacheAccount();
     const working = getWorkingDeck();
     if (!hasCards(working)) {
@@ -1134,6 +1134,7 @@ export function mountDeckLibrary({
         localDecks.shift();
         return false;
       }
+      if (copyOnly) return true;
       activeCloudId = null;
       activeLocalId = deck.id;
       newName.value = '';
@@ -1148,12 +1149,15 @@ export function mountDeckLibrary({
       const response = await fetchAccount('/api/decks', { method: 'POST', body });
       const created = response.deck || response;
       cloudDecks.unshift(created);
-      activeCloudId = created.id;
-      activeLocalId = null;
+      if (!copyOnly) {
+        activeCloudId = created.id;
+        activeLocalId = null;
+      }
       newName.value = '';
       newDescription.value = '';
       persistAccount('Deck saved.');
       ensureDeckPreview(created);
+      if (copyOnly) return true;
       emitActiveDeck('synced');
       if (library.isConnected) selectDeck({ ...cloudLocal(created), source: 'account' });
       else render();
@@ -1164,7 +1168,7 @@ export function mountDeckLibrary({
         newName.value = '';
         newDescription.value = '';
         persistAccount('Saved locally. Sync pending.', 'info');
-        emitActiveDeck('pending');
+        if (!copyOnly) emitActiveDeck('pending');
         render();
         return true;
       }
@@ -1384,7 +1388,11 @@ export function mountDeckLibrary({
     }
   });
 
-  function showSave() {
+  let savingCopy = false;
+  function showSave({ copyOnly = false } = {}) {
+    savingCopy = copyOnly;
+    saveDialog.querySelector('h2').textContent = copyOnly ? 'Save a copy' : 'Save deck';
+    saveCurrentButton.textContent = copyOnly ? 'Save a copy' : 'Save';
     cacheAccount();
     saveError.hidden = true;
     saveError.textContent = '';
@@ -1398,7 +1406,7 @@ export function mountDeckLibrary({
       : activeLocalId
         ? localDecks.find(d => d.id === activeLocalId)
         : null;
-    if (activeDeck && activeDeck.mode === (working?.mode || 'normal')) {
+    if (!copyOnly && activeDeck && activeDeck.mode === (working?.mode || 'normal')) {
       newName.value = activeDeck.name || '';
       newDescription.value = activeDeck.description || '';
       updateActiveButton.textContent = `Update "${activeDeck.name}"`;
@@ -1433,6 +1441,7 @@ export function mountDeckLibrary({
     if (event.key === 'Enter') { event.preventDefault(); saveCurrentButton.click(); }
   });
   updateActiveButton.addEventListener('click', async () => {
+    if (savingCopy) return;
     updateActiveButton.disabled = true;
     saveError.hidden = true;
     saveError.textContent = '';
@@ -1445,7 +1454,7 @@ export function mountDeckLibrary({
     saveError.hidden = true;
     saveError.textContent = '';
     try {
-      if (await saveCurrent()) saveDialog.close();
+      if (await saveCurrent(savingCopy)) saveDialog.close();
     } finally { saveCurrentButton.disabled = false; }
   });
 

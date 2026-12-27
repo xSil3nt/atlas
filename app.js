@@ -1115,7 +1115,9 @@ function renderBreakdown(prefixLabel) {
 
 function renderSidebar({persist = true} = {}) {
   const emptyDeck = !Object.keys(myDeck).length && !Object.keys(resourceCounts).length;
-  document.getElementById('save-current-deck').disabled =
+  const saveButton = document.getElementById('save-current-deck');
+  saveButton.textContent = tournamentContext ? 'Save a copy' : 'Save deck';
+  saveButton.disabled =
     emptyDeck && !(mode === 'pack' && Object.keys(inventory).length);
   const shareBtn = document.getElementById('share-btn');
   if (shareBtn) shareBtn.disabled = emptyDeck;
@@ -2299,7 +2301,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById('tournament-submit')?.addEventListener('click', submitTournamentDeck);
   document.getElementById('tournament-exit')?.addEventListener('click', () => exitTournamentMode({ navigateBack: true }));
 
-  document.getElementById('save-current-deck').addEventListener('click', () => deckLibrary?.showSave());
+  document.getElementById('save-current-deck').addEventListener('click', () => deckLibrary?.showSave({ copyOnly: Boolean(tournamentContext) }));
 
   document.querySelectorAll(".nav-tab[data-tab]").forEach(btn => {
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
