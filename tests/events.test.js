@@ -252,8 +252,9 @@ test('Limited tournament: packs unlock on start, deck locks on submit, match rep
   const one = await (await report('p2', 1, ids.p1)).json();
   assert.equal(one.event.status, 'live');
   assert.deepEqual(one.matches[0].games, [ids.p1]);
-  await report('p1', 2, ids.p2);
-  await report('p2', 2, ids.p2);
+  const simultaneous = await Promise.all([report('p1', 2, ids.p2), report('p2', 2, ids.p2)]);
+  assert.deepEqual(simultaneous.map(res => res.status), [200, 200]);
+  assert.equal((await report('p1', 2, ids.p2)).status, 409);
   await report('p2', 3, ids.p1);
   const done = await (await report('p1', 3, ids.p1)).json();
   assert.deepEqual(done.matches[0].games, [ids.p1, ids.p2, ids.p1]);
