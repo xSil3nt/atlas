@@ -117,37 +117,32 @@ function buildTemplate(playerCount) {
   return template;
 }
 
-function readSavedOutcome(saved, s1, s2) {
-  if (!saved) return { winnerId: null, p1Pick: null, p2Pick: null };
-  const isSamePair = saved.player1Id === s1 && saved.player2Id === s2;
-  const isSwappedPair = saved.player1Id === s2 && saved.player2Id === s1;
-  if (!isSamePair && !isSwappedPair) return { winnerId: null, p1Pick: null, p2Pick: null };
-
-  const validPlayer = id => id === s1 || id === s2;
-  const winnerId = validPlayer(saved.winnerId) ? saved.winnerId : null;
-  if (winnerId) return { winnerId, p1Pick: null, p2Pick: null };
-
-  const rawP1 = isSamePair ? saved.p1Pick : saved.p2Pick;
-  const rawP2 = isSamePair ? saved.p2Pick : saved.p1Pick;
-  return {
-    winnerId: null,
-    p1Pick: validPlayer(rawP1) ? rawP1 : null,
-    p2Pick: validPlayer(rawP2) ? rawP2 : null,
-  };
-}
-
 function resolveTwoPlayerMatch(s1, s2, saved) {
-  const { winnerId: savedWinner, p1Pick, p2Pick } = readSavedOutcome(saved, s1, s2);
-  if (savedWinner) {
-    return { status: 'done', winnerId: savedWinner, p1Pick: null, p2Pick: null };
+  const same = saved?.player1Id === s1 && saved.player2Id === s2;
+  const swapped = saved?.player1Id === s2 && saved.player2Id === s1;
+  const result = { status: 'ready', winnerId: null, p1Pick: null, p2Pick: null, games: [], dqId: null };
+  if (!same && !swapped) return result;
+
+  const player = id => id === s1 || id === s2 ? id : null;
+  result.games = (saved.games ?? []).filter(player);
+  if (player(saved.winnerId)) {
+    return { ...result, status: 'done', winnerId: saved.winnerId, dqId: player(saved.dqId) };
   }
-  if (p1Pick && p2Pick && p1Pick === p2Pick) {
-    return { status: 'done', winnerId: p1Pick, p1Pick: null, p2Pick: null };
+
+  const first = player(same ? saved.p1Pick : saved.p2Pick);
+  const second = player(same ? saved.p2Pick : saved.p1Pick);
+  if (first && first === second) {
+    result.games.push(first);
+    if (result.games.filter(id => id === first).length === 2) {
+      result.status = 'done';
+      result.winnerId = first;
+    }
+  } else {
+    result.p1Pick = first;
+    result.p2Pick = second;
+    if (first && second) result.status = 'disputed';
   }
-  if (p1Pick && p2Pick && p1Pick !== p2Pick) {
-    return { status: 'disputed', winnerId: null, p1Pick, p2Pick };
-  }
-  return { status: 'ready', winnerId: null, p1Pick, p2Pick };
+  return result;
 }
 
 function computePlacements(players, matches) {
@@ -272,10 +267,7 @@ export function recomputeBracket(players, savedByMatchId = new Map()) {
           m.player1Id = gf1.player1Id;
           m.player2Id = gf1.player2Id;
           const resolved = resolveTwoPlayerMatch(m.player1Id, m.player2Id, saved);
-          m.status = resolved.status;
-          m.winnerId = resolved.winnerId;
-          m.p1Pick = resolved.p1Pick;
-          m.p2Pick = resolved.p2Pick;
+          Object.assign(m, resolved);
         }
       } else {
         const s1 = m.slot1;
@@ -311,10 +303,7 @@ export function recomputeBracket(players, savedByMatchId = new Map()) {
           m.player1Id = s1;
           m.player2Id = s2;
           const resolved = resolveTwoPlayerMatch(s1, s2, saved);
-          m.status = resolved.status;
-          m.winnerId = resolved.winnerId;
-          m.p1Pick = resolved.p1Pick;
-          m.p2Pick = resolved.p2Pick;
+          Object.assign(m, resolved);
           if (resolved.status === 'done') {
             m._outWinner = resolved.winnerId;
             m._outLoser = resolved.winnerId === s1 ? s2 : s1;
@@ -342,6 +331,10 @@ export function recomputeBracket(players, savedByMatchId = new Map()) {
   }
 
   for (const m of states) {
+    if (!m.player1Id || !m.player2Id) {
+      m.games = [];
+      m.dqId = null;
+    }
     m._hasByeSlot = m.slot1 === BYE || m.slot2 === BYE;
   }
 

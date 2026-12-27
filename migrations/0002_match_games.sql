@@ -1,0 +1,3 @@
+ALTER TABLE events ADD COLUMN bracket_token TEXT NOT NULL DEFAULT '';
+ALTER TABLE event_matches ADD COLUMN games TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE event_matches ADD COLUMN dq_id TEXT;

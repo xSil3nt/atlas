@@ -156,7 +156,7 @@ test('Player picks agreement, disagreement, and downstream reset on admin edit',
   const players = makePlayers(4);
   const saved = new Map([
     ['W1-1', { player1Id: 'p1', player2Id: 'p4', p1Pick: 'p1', p2Pick: 'p4' }],
-    ['W1-2', { player1Id: 'p2', player2Id: 'p3', p1Pick: 'p2', p2Pick: 'p2' }],
+    ['W1-2', { player1Id: 'p2', player2Id: 'p3', games: ['p2', 'p3'], p1Pick: 'p2', p2Pick: 'p2' }],
   ]);
 
   let state = recomputeBracket(players, saved);

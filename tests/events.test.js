@@ -52,6 +52,12 @@ async function fixture() {
   return { sql, actors, env: { DB, APP_ORIGIN: ORIGIN } };
 }
 
+function rule(f, eventId, match, action, game, playerId, confirmReset = false) {
+  return call(f, `/api/events/${eventId}/matches/${match}/resolve`, 'admin', 'POST', {
+    action, game, playerId, confirmReset,
+  });
+}
+
 function call(f, path, actor, method = 'GET', body, route = eventsRoute) {
   return callRoute(route, f.env, path, { method, body, auth: actor ? f.actors[actor] : null });
 }
@@ -107,23 +113,27 @@ test('full Constructed tournament lifecycle: create, join, seed, submit decks, s
   const p3ViewLive = await (await call(f, `/api/events/${eventId}`, 'p3')).json();
   assert.equal(p3ViewLive.players.find(p => p.userId === ids.p1).deck, null);
 
-  // W1-1: p1 vs p4 -> disagree -> change pick -> agree
-  await call(f, `/api/events/${eventId}/matches/W1-1/report`, 'p1', 'POST', { winnerId: ids.p1 });
-  let detail = await (await call(f, `/api/events/${eventId}/matches/W1-1/report`, 'p4', 'POST', { winnerId: ids.p4 })).json();
+  // W1-1: p1 vs p4 -> disagree -> admin ruling -> second win
+  await call(f, `/api/events/${eventId}/matches/W1-1/report`, 'p1', 'POST', { game: 1, winnerId: ids.p1 });
+  let detail = await (await call(f, `/api/events/${eventId}/matches/W1-1/report`, 'p4', 'POST', { game: 1, winnerId: ids.p4 })).json();
   assert.equal(detail.matches.find(m => m.matchId === 'W1-1').status, 'disputed');
-  detail = await (await call(f, `/api/events/${eventId}/matches/W1-1/report`, 'p4', 'POST', { winnerId: ids.p1 })).json();
-  assert.equal(detail.matches.find(m => m.matchId === 'W1-1').status, 'done');
-  assert.equal(detail.matches.find(m => m.matchId === 'W1-1').winnerId, ids.p1);
+  const retry = await call(f, `/api/events/${eventId}/matches/W1-1/report`, 'p4', 'POST', { game: 1, winnerId: ids.p1 });
+  assert.equal(retry.status, 409);
+  detail = await (await rule(f, eventId, 'W1-1', 'game', 1, ids.p1)).json();
+  const first = detail.matches.find(m => m.matchId === 'W1-1');
+  assert.deepEqual(first.games, [ids.p1]);
+  assert.equal(first.status, 'ready');
+  assert.equal(first.p1Pick, null);
+  assert.equal((await rule(f, eventId, 'W1-1', 'game', 1, ids.p1)).status, 409);
+  await rule(f, eventId, 'W1-1', 'game', 2, ids.p1);
 
-  // Finish remaining matches via agreement / admin resolve
-  await call(f, `/api/events/${eventId}/matches/W1-2/report`, 'p2', 'POST', { winnerId: ids.p2 });
-  await call(f, `/api/events/${eventId}/matches/W1-2/report`, 'p3', 'POST', { winnerId: ids.p2 });
-
-  // W2-1: p1 beats p2; L1-1: p4 beats p3 -> L2-1: p2 beats p4 -> GF-1: p1 beats p2
-  await call(f, `/api/events/${eventId}/matches/W2-1/resolve`, 'admin', 'POST', { winnerId: ids.p1 });
-  await call(f, `/api/events/${eventId}/matches/L1-1/resolve`, 'admin', 'POST', { winnerId: ids.p4 });
-  await call(f, `/api/events/${eventId}/matches/L2-1/resolve`, 'admin', 'POST', { winnerId: ids.p2 });
-  const finished = await (await call(f, `/api/events/${eventId}/matches/GF-1/resolve`, 'admin', 'POST', { winnerId: ids.p1 })).json();
+  let finished;
+  for (const [match, winner] of [
+    ['W1-2', ids.p2], ['W2-1', ids.p1], ['L1-1', ids.p4], ['L2-1', ids.p2], ['GF-1', ids.p1],
+  ]) {
+    await rule(f, eventId, match, 'game', 1, winner);
+    finished = await (await rule(f, eventId, match, 'game', 2, winner)).json();
+  }
   assert.equal(finished.event.status, 'completed');
   assert.equal(finished.championId, ids.p1);
 
@@ -137,19 +147,19 @@ test('full Constructed tournament lifecycle: create, join, seed, submit decks, s
   assert.ok(spectator.players.every(p => Boolean(p.deck) === p.hasDeck));
 
   // Admin edits W1-1 after downstream matches ran -> requires confirmation
-  const needsConfirm = await call(f, `/api/events/${eventId}/matches/W1-1/resolve`, 'admin', 'POST', { winnerId: ids.p4 });
+  const needsConfirm = await rule(f, eventId, 'W1-1', 'reopen', 3);
   assert.equal(needsConfirm.status, 409);
   const confirmPayload = await needsConfirm.json();
   assert.equal(confirmPayload.requiresConfirm, true);
   assert.ok(confirmPayload.affectedCount >= 3);
 
   // Confirm reset -> reopens tournament cleanly and clears downstream matches
-  const reopened = await (await call(f, `/api/events/${eventId}/matches/W1-1/resolve`, 'admin', 'POST', {
-    winnerId: ids.p4, confirmReset: true,
-  })).json();
+  const reopened = await (await rule(f, eventId, 'W1-1', 'reopen', 3, null, true)).json();
+  assert.deepEqual(reopened.matches.find(m => m.matchId === 'W1-1').games, [ids.p1]);
+  assert.deepEqual(reopened.matches.find(m => m.matchId === 'W2-1').games, []);
   assert.equal(reopened.event.status, 'live');
   assert.equal(reopened.championId, null);
-  assert.equal(reopened.matches.find(m => m.matchId === 'W1-1').winnerId, ids.p4);
+  assert.equal(reopened.matches.find(m => m.matchId === 'W1-1').winnerId, null);
   assert.equal(reopened.matches.find(m => m.matchId === 'W2-1').winnerId, null);
   assert.equal(reopened.matches.find(m => m.matchId === 'W1-2').winnerId, ids.p2); // sibling unaffected
 });
@@ -220,7 +230,7 @@ test('Limited tournament: packs unlock on start, deck locks on submit, match rep
   // p2 cannot view p1's locked deck yet, and match reporting is blocked until p2 submits
   const p2Before = await (await call(f, `/api/events/${eventId}`, 'p2')).json();
   assert.equal(p2Before.players.find(p => p.userId === ids.p1).deck, null);
-  assert.equal((await call(f, `/api/events/${eventId}/matches/GF-1/report`, 'p1', 'POST', { winnerId: ids.p1 })).status, 409);
+  assert.equal((await call(f, `/api/events/${eventId}/matches/GF-1/report`, 'p1', 'POST', { game: 1, winnerId: ids.p1 })).status, 409);
 
   // Build & submit p2's deck
   const p2Main = {};
@@ -237,8 +247,16 @@ test('Limited tournament: packs unlock on start, deck locks on submit, match rep
   // Now p2 can see p1's deck and both can report
   const p2After = await (await call(f, `/api/events/${eventId}`, 'p2')).json();
   assert.ok(p2After.players.find(p => p.userId === ids.p1).deck);
-  assert.equal((await call(f, `/api/events/${eventId}/matches/GF-1/report`, 'p1', 'POST', { winnerId: ids.p1 })).status, 200);
-  const done = await (await call(f, `/api/events/${eventId}/matches/GF-1/report`, 'p2', 'POST', { winnerId: ids.p1 })).json();
+  assert.equal((await call(f, `/api/events/${eventId}/matches/GF-1/report`, 'p1', 'POST', { game: 1, winnerId: ids.p1 })).status, 200);
+  const report = (actor, game, winnerId) => call(f, `/api/events/${eventId}/matches/GF-1/report`, actor, 'POST', { game, winnerId });
+  const one = await (await report('p2', 1, ids.p1)).json();
+  assert.equal(one.event.status, 'live');
+  assert.deepEqual(one.matches[0].games, [ids.p1]);
+  await report('p1', 2, ids.p2);
+  await report('p2', 2, ids.p2);
+  await report('p2', 3, ids.p1);
+  const done = await (await report('p1', 3, ids.p1)).json();
+  assert.deepEqual(done.matches[0].games, [ids.p1, ids.p2, ids.p1]);
   assert.equal(done.event.status, 'completed');
 });
 
@@ -286,14 +304,24 @@ test('3-player tournament edit whose only downstream match is an auto-bye skips 
   await call(f, `/api/events/${eventId}/start`, 'admin', 'POST');
 
   // Resolve W1-2: p2 beats p3 -> L1-1 auto-resolves as bye for p3
-  const first = await (await call(f, `/api/events/${eventId}/matches/W1-2/resolve`, 'admin', 'POST', { winnerId: ids.p2 })).json();
+  const first = await (await rule(f, eventId, 'W1-2', 'dq', 1, ids.p3)).json();
+  assert.deepEqual(first.matches.find(m => m.matchId === 'W1-2').games, []);
   assert.equal(first.matches.find(m => m.matchId === 'L1-1').status, 'bye');
   assert.equal(first.matches.find(m => m.matchId === 'L1-1').winnerId, ids.p3);
 
   // Admin edits W1-2 directly (no confirmReset needed because L1-1 is an auto-bye)
-  const edited = await call(f, `/api/events/${eventId}/matches/W1-2/resolve`, 'admin', 'POST', { winnerId: ids.p3 });
+  assert.equal((await rule(f, eventId, 'W1-2', 'reopen', 1)).status, 200);
+  await rule(f, eventId, 'W1-2', 'game', 1, ids.p2);
+  await rule(f, eventId, 'W1-2', 'undo', 2);
+  await rule(f, eventId, 'W1-2', 'game', 1, ids.p2);
+  const edited = await rule(f, eventId, 'W1-2', 'dq', 2, ids.p2);
   assert.equal(edited.status, 200);
   const editedData = await edited.json();
+  const dq = editedData.matches.find(m => m.matchId === 'W1-2');
+  assert.equal(dq.dqId, ids.p2);
+  assert.deepEqual(dq.games, [ids.p2]);
+  const restored = await (await rule(f, eventId, 'W1-2', 'reopen', 2)).json();
+  assert.deepEqual(restored.matches.find(m => m.matchId === 'W1-2').games, [ids.p2]);
   assert.equal(editedData.matches.find(m => m.matchId === 'W1-2').winnerId, ids.p3);
   assert.equal(editedData.matches.find(m => m.matchId === 'L1-1').winnerId, ids.p2);
   assert.equal(editedData.matches.find(m => m.matchId === 'L2-1').player2Id, ids.p2);
