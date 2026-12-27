@@ -412,3 +412,35 @@ test('tournament player names reflect live account display name updates', async 
   assert.equal(detail.players.find(p => p.userId === ids.p1).name, 'New P1 Name');
   assert.equal(detail.players.find(p => p.userId === ids.p2).name, 'New P2 Name');
 });
+
+test('a 12-player Limited bracket carries set losses through byes and a finals reset', async () => {
+  const f = await fixture();
+  const { event } = await (await call(f, '/api/events', 'admin', 'POST', {
+    title: 'Sealed', mode: 'pack', packCount: 6,
+  })).json();
+  const path = `/api/events/${event.id}`;
+  for (let i = 1; i <= 12; i++) {
+    const actor = `p${i}`;
+    if (!f.actors[actor]) {
+      f.actors[actor] = await seedAccount(f.sql, {
+        id: i.toString(16).padStart(64, '0'), name: actor,
+        discordId: String(20000 + i), token: i.toString(16).padStart(64, '0'),
+      });
+    }
+    assert.equal((await call(f, path + '/join', actor, 'POST')).status, 201);
+  }
+
+  let detail = await (await call(f, path + '/start', 'admin', 'POST')).json();
+  for (let i = 0; i < 23; i++) {
+    const match = detail.matches.find(m => m.status === 'ready');
+    assert.ok(match, `No playable match after ${i} sets`);
+    const loser = match.matchId === 'GF-1' ? match.player1Id : match.player2Id;
+    const res = await rule(f, event.id, match.matchId, 'dq', 1, loser);
+    assert.equal(res.status, 200);
+    detail = await res.json();
+  }
+  assert.equal(detail.event.status, 'completed');
+  assert.equal(detail.players.length, 12);
+  assert.equal(detail.matches.find(m => m.matchId === 'GF-2').status, 'done');
+  assert.ok(detail.matches.every(m => !m.games.length));
+});
