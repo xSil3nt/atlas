@@ -225,6 +225,7 @@ export function mountEventDashboard(root, {
     currentDetail = data;
     if (sig === lastDetailSig) return;
     lastDetailSig = sig;
+    schedulePoll();
     renderDetail(data);
   }
 
@@ -258,7 +259,7 @@ export function mountEventDashboard(root, {
         selectedId = events[0].id;
         lastDetailSig = '';
         loadDetail(true);
-        schedulePoll(15000);
+        schedulePoll();
       }
 
       const archiveWasOpen = list.querySelector('.event-dashboard__archive')?.open;
@@ -295,7 +296,7 @@ export function mountEventDashboard(root, {
             button.setAttribute('aria-current', 'true');
             await loadDetail(true);
             detail.querySelector('h3')?.focus();
-            schedulePoll(15000);
+            schedulePoll();
           });
           button.classList.add('event-dashboard__event-link');
           if (event.id === selectedId) button.setAttribute('aria-current', 'true');
@@ -1073,8 +1074,7 @@ export function mountEventDashboard(root, {
         actions.append(openPacksBtn);
       }
     } else if (me && event.status === 'live') {
-      const activeMatch = matches.find(m =>
-        ['ready', 'disputed'].includes(m.status) && (m.player1Id === me.userId || m.player2Id === me.userId));
+      const activeMatch = activeMatchFor(matches, me);
 
       if (!activeMatch) {
         const myPlace = placeById.get(me.userId);
@@ -1422,19 +1422,32 @@ export function mountEventDashboard(root, {
     toolbar.append(controls);
   }
 
-  function schedulePoll(delay = 15000) {
+  function activeMatchFor(matches, me) {
+    return me && matches.find(m =>
+      ['ready', 'disputed'].includes(m.status) && (m.player1Id === me.userId || m.player2Id === me.userId));
+  }
+
+  function pollDelay() {
+    const { event, matches = [], me } = currentDetail ?? {};
+    if (event?.status !== 'live') return 15000;
+    const match = activeMatchFor(matches, me);
+    if (!match) return 15000;
+    const pick = match.player1Id === me.userId ? match.p1Pick : match.p2Pick;
+    return match.status === 'ready' && pick ? 2000 : 5000;
+  }
+
+  function schedulePoll() {
     clearTimeout(pollTimer);
-    if (stopped) return;
+    if (stopped || document.hidden || !selectedId) return;
+    if (currentDetail?.event.id === selectedId && currentDetail.event.status === 'completed') return;
     pollTimer = setTimeout(async () => {
-      if (stopped) return;
-      if (!document.hidden && selectedId && currentDetail?.event?.status !== 'completed') {
-        await loadDetail(false);
-      }
-      schedulePoll(15000);
-    }, delay);
+      await loadDetail(false);
+      schedulePoll();
+    }, pollDelay());
   }
 
   document.addEventListener('visibilitychange', () => {
+    schedulePoll();
     if (!document.hidden && selectedId) {
       loadEvents();
       loadDetail(false);
@@ -1459,7 +1472,7 @@ export function mountEventDashboard(root, {
   renderCreate();
   loadEvents();
   if (selectedId) loadDetail(true);
-  schedulePoll(15000);
+  schedulePoll();
 
   return {
     refresh: async () => {
