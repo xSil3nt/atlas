@@ -259,7 +259,7 @@ async function persistBracket(env, eventId, bracket, previousToken) {
     )),
   ];
   const [update] = await env.DB.batch(statements);
-  if (!update.meta.changes) throw new HttpError(409, 'Bracket changed. Check the current score and try again.');
+  return update.meta.changes === 1;
 }
 
 async function listEvents(env) {
@@ -555,6 +555,16 @@ async function submitDeck(request, env, eventId) {
 async function reportMatch(request, env, eventId, matchId) {
   const user = await requireUser(request, env, { write: true });
   const body = await bodyJson(request);
+  // Two reports can arrive together. Revalidate the game against the winning write.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (await saveReport(env, eventId, matchId, user, body)) {
+      return json(await buildDetailPayload(env, eventId, user));
+    }
+  }
+  throw new HttpError(409, 'Bracket changed. Check the score and try again.');
+}
+
+async function saveReport(env, eventId, matchId, user, body) {
   const eventRow = await getEventRow(env, eventId);
   if (!eventRow) throw new HttpError(404, 'Tournament not found.');
   if (eventRow.status !== 'live') throw new HttpError(409, 'Matches can only be reported while the tournament is live.');
@@ -586,8 +596,7 @@ async function reportMatch(request, env, eventId, matchId) {
   else match.p2Pick = body.winnerId;
 
   const bracket = recomputeBracket(playerRows.map(row => ({ userId: row.user_id, seed: row.seed })), matchMap);
-  await persistBracket(env, eventId, bracket, eventRow.bracket_token);
-  return json(await buildDetailPayload(env, eventId, user));
+  return persistBracket(env, eventId, bracket, eventRow.bracket_token);
 }
 
 async function resolveMatch(request, env, eventId, matchId) {
@@ -670,7 +679,9 @@ async function resolveMatch(request, env, eventId, matchId) {
   }
 
   const nextBracket = recomputeBracket(bracketInput, matchMap);
-  await persistBracket(env, eventId, nextBracket, eventRow.bracket_token);
+  if (!await persistBracket(env, eventId, nextBracket, eventRow.bracket_token)) {
+    throw new HttpError(409, 'Bracket changed. Check the score and try again.');
+  }
   return json(await buildDetailPayload(env, eventId, admin));
 }
 
