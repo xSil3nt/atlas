@@ -219,41 +219,6 @@
   color: var(--muted);
 }
 
-.event-dashboard__my-match {
-  padding: .95rem 1.05rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--accent-border);
-  background: var(--accent-soft);
-  display: grid;
-  gap: .75rem;
-}
-
-.event-dashboard__my-match-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: .5rem;
-}
-
-.event-dashboard__my-match-head h5 {
-  margin: 0;
-  font-size: .98rem;
-  font-family: "Outfit", system-ui, sans-serif;
-}
-
-.event-dashboard__report-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: .5rem;
-}
-
-.event-dashboard__report-bar button[aria-pressed="true"] {
-  outline: 2px solid var(--accent-hover);
-  outline-offset: 1px;
-}
-
 .event-dashboard__host-group {
   border-top: 1px solid var(--border);
   padding-top: .75rem;
@@ -322,7 +287,7 @@
   display: flex;
   flex-direction: column;
   gap: .5rem;
-  width: 13.75rem;
+  width: 14rem;
   flex: 0 0 auto;
 }
 
@@ -343,6 +308,7 @@
 }
 
 .event-bracket-match {
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   gap: .25rem;
   padding: .5rem .6rem;
@@ -379,10 +345,42 @@
   font-variant-numeric: tabular-nums;
 }
 
-.event-bracket-match__edit {
-  min-height: 24px;
-  padding: .1rem .45rem;
+.event-bracket-match.is-mine[data-status="ready"] {
+  border-color: var(--accent-hover);
+}
+
+.event-bracket-match .event-bracket-match__edit,
+.event-bracket-slot .event-bracket-slot__action {
+  min-height: 1.35rem;
+  padding: 0 .35rem;
   font-size: .72rem;
+  line-height: 1.2;
+}
+
+.event-bracket-slot:has(button) { padding-block: .08rem; }
+.event-bracket-slot__action[aria-pressed="true"] { background: var(--accent-dim); border-color: var(--accent-hover); }
+.event-bracket-slot__dq, .event-bracket-slot__action.is-dq { color: var(--danger); }
+.event-bracket-match small, .event-player-record { font-size: .78rem; color: var(--muted); overflow-wrap: anywhere; }
+.event-bracket-match__top [hidden] { display: none; }
+
+.event-match-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: .25rem;
+  background: var(--surface-solid);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 6px 20px #0005;
+}
+
+.event-match-menu button {
+  display: block;
+  width: 100%;
+  font-size: .8rem;
+  text-align: left;
+  background: transparent;
+  border: none;
 }
 
 .event-bracket-slot {

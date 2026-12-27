@@ -5,7 +5,7 @@ import { RESOURCES } from './catalog.js';
 import { el as domEl, isAdminUser, modeLabel, pill, tokenIcon } from './dom.js';
 import { MODE_DETAILS } from './modes.js';
 import { buildOptimisticSeedDetail, isInitialSeedMatch, reorderSeeds, resolveListDropTarget, swapSeeds } from './seeding.js';
-import { chooseDialog, confirmDialog } from './ui-dialogs.js';
+import { confirmDialog } from './ui-dialogs.js';
 
 const el = (tag, text, className) => domEl(tag, { className, text });
 
@@ -19,24 +19,6 @@ const statusTone = status => ({
   open: 'success',
   live: 'accent',
   completed: 'muted',
-})[status] ?? 'muted';
-
-const matchStatusLabel = status => ({
-  waiting: 'Waiting',
-  ready: 'Ready',
-  disputed: 'Disputed',
-  done: 'Done',
-  bye: 'Bye',
-  skipped: 'Skipped',
-})[status] ?? status;
-
-const matchTone = status => ({
-  waiting: 'muted',
-  ready: 'accent',
-  disputed: 'danger',
-  done: 'success',
-  bye: 'muted',
-  skipped: 'muted',
 })[status] ?? 'muted';
 
 function dateText(unixSeconds) {
@@ -54,16 +36,6 @@ function ordinal(n) {
   const mod100 = n % 100;
   if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
   return `${n}${['th', 'st', 'nd', 'rd'][n % 10] || 'th'}`;
-}
-
-function matchHeading(match, maxWinnerRound, maxLoserRound) {
-  if (match.bracket === 'finals') {
-    return match.round === 2 ? 'Grand Finals Reset' : 'Grand Finals';
-  }
-  if (match.bracket === 'winners') {
-    return match.round === maxWinnerRound ? 'Winners Finals' : `Winners · Round ${match.round}`;
-  }
-  return match.round === maxLoserRound ? 'Losers Finals' : `Losers · Round ${match.round}`;
 }
 
 function createGripIcon(className) {
@@ -455,35 +427,13 @@ export function mountEventDashboard(root, {
     dialog.showModal();
   }
 
-  async function resolveMatchDialog(event, match, playerById) {
-    const p1 = playerById.get(match.player1Id);
-    const p2 = playerById.get(match.player2Id);
-    if (!p1 || !p2) return;
-
-    const options = [
-      { value: p1.userId, label: `${p1.name} won` },
-      { value: p2.userId, label: `${p2.name} won` },
-    ];
-    if (match.status === 'done') {
-      options.push({ value: '__clear__', label: 'Clear result' });
-    }
-
-    const picked = await chooseDialog({
-      title: `Match ${match.matchId}`,
-      message: `${p1.name} vs ${p2.name}`,
-      label: 'Winner',
-      value: match.winnerId || p1.userId,
-      options,
-      confirmLabel: 'Save',
-    });
-    if (!picked) return;
-
-    const winnerId = picked === '__clear__' ? null : picked;
+  async function resolveMatch(event, match, action, playerId) {
+    const body = { action, playerId, game: match.games.length + 1 };
     const url = `/api/events/${encodeURIComponent(event.id)}/matches/${encodeURIComponent(match.matchId)}/resolve`;
 
     try {
       detailVersion += 1;
-      const res = await accountRequest(url, { method: 'POST', body: { winnerId } });
+      const res = await accountRequest(url, { method: 'POST', body });
       showMessage('');
       detailVersion += 1;
       applyDetail(res);
@@ -498,10 +448,11 @@ export function mountEventDashboard(root, {
           danger: true,
         });
         if (!ok) return;
-        await mutate(url, { body: { winnerId, confirmReset: true } });
+        await mutate(url, { body: { ...body, confirmReset: true } });
         return;
       }
       showMessage(error.message);
+      if (error.status === 409) await loadDetail(true);
     }
   }
 
@@ -795,7 +746,7 @@ export function mountEventDashboard(root, {
     }, { signal: lifecycle.signal });
   }
 
-  function renderBracket(event, matches, players, admin) {
+  function renderBracket(event, matches, players, admin, me) {
     if (!matches.length) return null;
     const canEditSeeds = admin && event.status === 'open' && players.length >= 2;
     const playerById = new Map(players.map(p => [p.userId, p]));
@@ -845,22 +796,128 @@ export function mountEventDashboard(root, {
     const renderMatchCard = match => {
       const card = el('div', null, 'event-bracket-match');
       card.dataset.status = match.status;
+      const ids = [match.player1Id, match.player2Id];
+      const active = match.status === 'ready' || match.status === 'disputed';
+      const disputed = match.status === 'disputed';
+      const playing = me && ids.includes(me.userId);
+      const mine = me?.userId === match.player1Id ? match.p1Pick : match.p2Pick;
+      const games = match.games ?? [];
+      const game = games.length + 1;
+      const limited = event.status === 'live' && event.mode === 'pack';
+      const building = limited && ids.some(id => !playerById.get(id)?.hasDeck);
+      const canManage = admin && event.status !== 'open' && (active || match.status === 'done');
       const top = el('div', null, 'event-bracket-match__top');
-      top.append(el('span', match.matchId, 'event-bracket-match__id'));
-
-      const picksCount = Number(Boolean(match.p1Pick)) + Number(Boolean(match.p2Pick));
-      if (match.status === 'disputed') top.append(pill('Disputed', 'danger'));
-      else if (match.status === 'ready' && picksCount === 1) top.append(pill('1 pick', 'warning'));
-
-      const canAdminResolve = admin && event.status !== 'open' && match.player1Id && match.player2Id;
-      if (canAdminResolve) {
-        const editBtn = makeButton(match.status === 'done' ? 'Edit' : 'Set winner', () => resolveMatchDialog(event, match, playerById));
-        editBtn.className = 'event-bracket-match__edit atlas-ghost';
-        top.append(editBtn);
+      const label = el('span', match.matchId, 'event-bracket-match__id');
+      top.append(label);
+      if (active && event.status === 'live') {
+        label.textContent += ` · Game ${game}`;
+        if (disputed) top.append(pill('Disputed', 'danger'));
+        else if (match.p1Pick || match.p2Pick) top.append(pill('1 pick', 'warning'));
+        if (playing) {
+          card.classList.add('is-mine');
+          if (players.length > 4) {
+            const jump = makeButton('Jump to my match', () => card.scrollIntoView({ block: 'center', inline: 'center' }));
+            jump.className = 'atlas-ghost';
+            head.append(jump);
+          }
+        }
       }
 
-      const isLiveLimited = event.status === 'live' && event.mode === 'pack';
-      card.append(top, renderSlot(match.player1Id, match, isLiveLimited), renderSlot(match.player2Id, match, isLiveLimited));
+      const rows = ids.map(id => renderSlot(id, match, limited));
+      card.append(top, ...rows);
+      let choosingDQ = false;
+      const canReport = playing && !disputed;
+      const showWinnerButtons = !building && (admin || canReport);
+      const renderActions = () => {
+        rows.forEach((row, i) => {
+          const id = ids[i];
+          row.querySelector('button')?.remove();
+          if (!active || event.status !== 'live') return;
+          if (!choosingDQ && !showWinnerButtons) return;
+          const report = canReport && !choosingDQ;
+          const picked = report && mine === id;
+          const text = choosingDQ ? 'DQ' : picked ? 'Picked' : 'Won';
+          const button = makeButton(text, async () => {
+            card.inert = true;
+            try {
+              if (report) {
+                await mutate(`/api/events/${event.id}/matches/${match.matchId}/report`, {
+                  body: { winnerId: id, game },
+                });
+              } else {
+                await resolveMatch(event, match, choosingDQ ? 'dq' : 'game', id);
+              }
+            } catch (error) {
+              showMessage(error.message);
+              if (error.status === 409) await loadDetail(true);
+            } finally {
+              card.inert = false;
+            }
+          });
+          button.className = 'event-bracket-slot__action';
+          button.classList.toggle('is-dq', choosingDQ);
+          if (report) button.setAttribute('aria-pressed', String(picked));
+          const name = playerById.get(id).name;
+          button.setAttribute('aria-label', choosingDQ ? `Disqualify ${name} from this set` : `${name} won game ${game}`);
+          row.append(button);
+        });
+      };
+
+      if (event.status !== 'open' && (active || match.status === 'done')) {
+        rows.forEach((row, i) => {
+          if (match.dqId === ids[i]) row.append(el('span', 'DQ', 'event-bracket-slot__dq'));
+          if (active || games.length || match.dqId) {
+            row.append(el('b', String(games.filter(id => id === ids[i]).length)));
+          }
+        });
+        renderActions();
+      }
+      if (disputed && playing && !admin) card.append(el('small', 'Waiting for admin review.'));
+      if (disputed && admin) {
+        const name = id => playerById.get(id)?.name;
+        card.append(el('small', `${name(ids[0])} picked ${name(match.p1Pick)} · ${name(ids[1])} picked ${name(match.p2Pick)}`));
+      }
+      if (canManage) {
+        const menu = el('div', null, 'event-match-menu');
+        menu.popover = 'auto';
+        const more = makeButton('⋯', () => {
+          if (choosingDQ) {
+            toggleDQ();
+            return;
+          }
+          if (menu.togglePopover()) menu.firstElementChild.focus();
+        });
+        more.className = 'event-bracket-match__edit atlas-ghost';
+        more.setAttribute('aria-label', `Match actions for ${match.matchId}`);
+        const initialLabel = label.textContent;
+        const toggleDQ = () => {
+          choosingDQ = !choosingDQ;
+          more.textContent = choosingDQ ? 'Cancel' : '⋯';
+          more.setAttribute('aria-label', choosingDQ ? 'Cancel' : `Match actions for ${match.matchId}`);
+          label.textContent = choosingDQ ? 'Disqualify from set' : initialLabel;
+          const badge = top.querySelector('.atlas-pill');
+          if (badge) badge.hidden = choosingDQ;
+          renderActions();
+        };
+        menu.addEventListener('beforetoggle', e => {
+          more.setAttribute('aria-expanded', String(e.newState === 'open'));
+          if (e.newState !== 'open') return;
+          const rect = more.getBoundingClientRect();
+          menu.style.right = Math.max(4, innerWidth - rect.right) + 'px';
+          menu.style.top = Math.min(innerHeight - 100, rect.bottom + 3) + 'px';
+        });
+        const option = (text, action) => menu.append(makeButton(text, () => {
+          menu.hidePopover();
+          action();
+        }));
+        if (active) {
+          option('Disqualify', toggleDQ);
+          if (games.length && !disputed) option('Undo last game', () => resolveMatch(event, match, 'undo'));
+        } else {
+          option('Reopen match', () => resolveMatch(event, match, 'reopen'));
+        }
+        top.append(more, menu);
+      }
       return card;
     };
 
@@ -1019,55 +1076,7 @@ export function mountEventDashboard(root, {
       const activeMatch = matches.find(m =>
         ['ready', 'disputed'].includes(m.status) && (m.player1Id === me.userId || m.player2Id === me.userId));
 
-      if (activeMatch) {
-        const maxW = matches.filter(m => m.bracket === 'winners').reduce((mx, m) => Math.max(mx, m.round), 0);
-        const maxL = matches.filter(m => m.bracket === 'losers').reduce((mx, m) => Math.max(mx, m.round), 0);
-        const p1 = playerById.get(activeMatch.player1Id);
-        const p2 = playerById.get(activeMatch.player2Id);
-        const isP1 = activeMatch.player1Id === me.userId;
-        const opponent = isP1 ? p2 : p1;
-        const myPick = isP1 ? activeMatch.p1Pick : activeMatch.p2Pick;
-        const otherPick = isP1 ? activeMatch.p2Pick : activeMatch.p1Pick;
-        const waitingOnDecks = event.mode === 'pack' && (!p1?.hasDeck || !p2?.hasDeck);
-
-        const matchCard = el('div', null, 'event-dashboard__my-match');
-        const matchHead = el('div', null, 'event-dashboard__my-match-head');
-        matchHead.append(
-          el('h5', `Your match · ${matchHeading(activeMatch, maxW, maxL)} (${activeMatch.matchId})`),
-          pill(matchStatusLabel(activeMatch.status), matchTone(activeMatch.status)),
-        );
-        matchCard.append(matchHead, el('strong', `${p1?.name || 'Player 1'} vs ${p2?.name || 'Player 2'}`));
-
-        let hint = '';
-        if (waitingOnDecks) {
-          hint = 'Waiting for both decks.';
-        } else if (activeMatch.status === 'disputed') {
-          hint = `You picked ${playerById.get(myPick)?.name}; ${opponent?.name} picked ${playerById.get(otherPick)?.name}.`;
-        } else if (myPick) {
-          hint = `Waiting for ${opponent?.name} to confirm.`;
-        } else if (otherPick) {
-          hint = `${opponent?.name} picked ${playerById.get(otherPick)?.name}.`;
-        }
-        if (hint) matchCard.append(el('p', hint, 'event-dashboard__next-copy'));
-
-        const bar = el('div', null, 'event-dashboard__report-bar');
-        for (const p of [p1, p2].filter(Boolean)) {
-          const btn = makeButton(`${p.name} won`, () => mutate(
-            `/api/events/${encodeURIComponent(event.id)}/matches/${encodeURIComponent(activeMatch.matchId)}/report`,
-            { body: { winnerId: p.userId } },
-          ), waitingOnDecks);
-          btn.setAttribute('aria-pressed', String(myPick === p.userId));
-          if (myPick === p.userId || (!myPick && otherPick === p.userId)) btn.className = 'atlas-primary';
-          bar.append(btn);
-        }
-        if (opponent?.deck) {
-          const oppDeckBtn = makeButton(`View ${opponent.name}'s deck`, () => openDeckModal(opponent, event));
-          oppDeckBtn.className = 'atlas-ghost';
-          bar.append(oppDeckBtn);
-        }
-        matchCard.append(bar);
-        panel.append(matchCard);
-      } else {
+      if (!activeMatch) {
         const myPlace = placeById.get(me.userId);
         copyWrap.append(el('p', myPlace ? `Finished ${ordinal(myPlace)}` : 'Waiting for next match', 'event-dashboard__next-title'));
         if (me.hasDeck) {
@@ -1157,7 +1166,7 @@ export function mountEventDashboard(root, {
     }
 
     // Visual Double Elimination bracket
-    const bracketSection = renderBracket(event, matches, players, admin);
+    const bracketSection = renderBracket(event, matches, players, admin, me);
     if (bracketSection) panel.append(bracketSection);
 
     // Players & decks roster
@@ -1185,6 +1194,16 @@ export function mountEventDashboard(root, {
       const nameText = user?.id === player.userId ? `${player.name} (you)` : player.name;
       item.append(el('span', nameText, 'event-dashboard__entrant-name'));
 
+      if (event.status !== 'open') {
+        const played = matches.filter(m => [m.player1Id, m.player2Id].includes(player.userId));
+        const sets = played.filter(m => m.status === 'done').map(m => m.winnerId);
+        const games = played.flatMap(m => m.games ?? []);
+        const record = results => {
+          const wins = results.filter(id => id === player.userId).length;
+          return `${wins}–${results.length - wins}`;
+        };
+        if (sets.length || games.length) item.append(el('span', `Sets ${record(sets)} · Games ${record(games)}`, 'event-player-record'));
+      }
       const place = placeById.get(player.userId);
       if (place) item.append(pill(ordinal(place), place === 1 ? 'success' : 'muted'));
 
