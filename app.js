@@ -1,3 +1,4 @@
+import { factions, matchesFaction } from './shared/factions.js';
 import { mountSearchHelper } from "./shared/search-helper.js";
 import { compileCardSearch } from './shared/card-search.js';
 import { availableSortsForMode, CARD_SORTS, CARD_SORT_DIRECTIONS, DEFAULT_DESCENDING_SORTS, sortCatalogCards } from './shared/card-sort.js';
@@ -34,6 +35,7 @@ let searchPredicate = null;
 const searchDeckContext = { isInDeck: card => Boolean(myDeck[card.url] || resourceCounts[card.url]) };
 let activeFilters = new Set();
 let exclusiveFilter = false;
+let factionFilter = null;
 let deckDrawerOpen = false;
 
 const modesEnabled = !!document.getElementById('atlas-modes');
@@ -501,6 +503,8 @@ async function loadCards() {
 
 function setPacksVisible(visible) {
   packsActive=visible;
+  factionMenu.hidden = visible || isResourceTab();
+  factionMenu.open = false;
   document.body.dataset.experience=visible?'packs':'cards';
   document.getElementById('packs-view').hidden=!visible;
   document.getElementById('filter-row').hidden=visible;
@@ -561,6 +565,66 @@ function renderNavTabs() {
 let unmountSearchHelper;
 let destroyAtlasPage;
 
+const factionMenu = document.getElementById('factions');
+const factionList = document.getElementById('faction-list');
+const factionSummary = factionMenu.querySelector('summary');
+
+function closeFactions() {
+  factionMenu.open = false;
+  factionSummary.focus({ preventScroll: true });
+}
+
+document.addEventListener('pointerdown', event => {
+  if (!factionMenu.contains(event.target)) factionMenu.open = false;
+});
+factionMenu.addEventListener('focusout', event => {
+  if (event.relatedTarget && !factionMenu.contains(event.relatedTarget)) factionMenu.open = false;
+});
+factionMenu.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && factionMenu.open) closeFactions();
+});
+
+for (const faction of factions) {
+  const [name, organs] = faction;
+  const button = document.createElement('button');
+  button.type = 'button';
+  const icons = organs ? organs.map(r =>
+    `<img class="rtoken filter-pill-icon" src="/tokens/${r.toLowerCase()}.png" alt="${r}">`
+  ).join('') : '3+';
+  button.innerHTML = `<span>${icons}</span>${name}<strong></strong>`;
+  button.addEventListener('click', () => {
+    factionFilter = factionFilter === faction ? null : faction;
+    activeFilters.clear();
+    closeFactions();
+    renderFilterRow();
+    renderGrid();
+  });
+  factionList.append(button);
+}
+
+function updatePoolFilters(cards) {
+  const limited = mode === 'pack' && !isResourceTab();
+  factionMenu.hidden = isResourceTab() || packsActive;
+  if (factionMenu.hidden) factionMenu.open = false;
+  const pool = limited ? cards.filter(card => owned(card) > 0) : cards;
+  const count = matches => pool.reduce((sum, card) =>
+    sum + (matches(card) ? (limited ? owned(card) : 1) : 0), 0);
+  for (const resource of RESOURCES) {
+    const button = document.querySelector(`.filter-pill.filter-${resource}`);
+    const copies = limited ? count(card => card.resources.includes(resource)) : '';
+    button.querySelector('.pool-count').textContent = copies;
+    button.setAttribute('aria-label', limited ? `Filter ${resource}, ${copies} in pool` : `Filter ${resource}`);
+  }
+  if (factionMenu.hidden) return;
+  factionSummary.classList.toggle('active', !!factionFilter);
+  factionSummary.title = factionFilter ? `${factionFilter[0]} · Select again to clear` : 'Filter by faction';
+  factions.forEach((faction, index) => {
+    const button = factionList.children[index];
+    button.setAttribute('aria-pressed', String(faction === factionFilter));
+    button.querySelector('strong').textContent = count(card => matchesFaction(card, faction[1]));
+  });
+}
+
 function renderFilterRow() {
   const el = document.getElementById("filter-row");
   if (!el) return;
@@ -572,14 +636,15 @@ function renderFilterRow() {
 
   RESOURCES.forEach(resource => {
     const btn = document.createElement("button");
-    btn.className = "filter-pill filter-" + resource + (activeFilters.has(resource) ? " active" : "");
+    btn.className = "filter-pill filter-" + resource + ((factionFilter ? factionFilter[1]?.includes(resource) : activeFilters.has(resource)) ? " active" : "");
     btn.type = "button";
     btn.title = resource;
     btn.setAttribute("aria-label", `Filter ${resource}`);
     btn.innerHTML =
       `<img class="rtoken filter-pill-icon" src="/tokens/${resource.toLowerCase()}.png" alt="">` +
-      `<span class="filter-pill-label">${resource}</span>`;
+      `<span class="filter-pill-label">${resource}</span><span class="pool-count"></span>`;
     btn.addEventListener("click", () => {
+      factionFilter = null;
       if (activeFilters.has(resource)) activeFilters.delete(resource);
       else activeFilters.add(resource);
       renderFilterRow();
@@ -594,9 +659,14 @@ function renderFilterRow() {
   exclusiveLabel.className = "exclusive-toggle";
   const exclusiveCheck = document.createElement("input");
   exclusiveCheck.type = "checkbox";
-  exclusiveCheck.checked = exclusiveFilter;
+  exclusiveCheck.checked = !!factionFilter || exclusiveFilter;
   exclusiveCheck.addEventListener("change", e => {
     exclusiveFilter = e.target.checked;
+    if (factionFilter) {
+      activeFilters = new Set(factionFilter[1] ?? []);
+      factionFilter = null;
+      renderFilterRow();
+    }
     renderGrid();
   });
   exclusiveLabel.appendChild(exclusiveCheck);
@@ -756,6 +826,7 @@ function switchTab(tab) {
   searchQuery = "";
   searchPredicate = null;
   activeFilters.clear();
+  factionFilter = null;
   const searchInput = document.getElementById("search-input");
   if (searchInput) searchInput.value = "";
   renderNavTabs();
@@ -775,6 +846,7 @@ function isSearchActive() {
 function matchesFilter(card) {
   if (searchPredicate && !searchPredicate(card)) return false;
 
+  if (factionFilter) return matchesFaction(card, factionFilter[1]);
   let filterMatch = true;
   if (activeFilters.size > 0) {
     filterMatch = exclusiveFilter
@@ -788,12 +860,17 @@ function renderGrid() {
   const grid = document.getElementById("grid");
   grid.innerHTML = "";
 
+  if (factionFilter && isResourceTab()) {
+    factionFilter = null;
+    renderFilterRow();
+  }
+  const allMainCards = MAIN_GROUPS.flatMap(folder => allCards.decks[folder] ?? []);
+  updatePoolFilters(allMainCards);
   if (isResourceTab()) {
     renderResourceGrid(grid);
     return;
   }
 
-  const allMainCards = MAIN_GROUPS.flatMap(folder => allCards.decks[folder] ?? []);
   const filtered = allMainCards.filter(c => owned(c) > 0).filter(matchesFilter);
   const cards = sortCatalogCards(filtered, { sort: cardSort, reversed: cardSortReversed, getOwned: owned });
 

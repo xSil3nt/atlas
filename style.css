@@ -2051,7 +2051,7 @@ header h1 {
 
 #browser > [hidden] { display: none !important; }
 #atlas-modes { position: relative; margin-left: auto; margin-right: auto; flex-shrink: 0; z-index: 70; }
-#mode-toggle {
+#mode-toggle, #factions summary {
   display: flex; align-items: center; gap: 9px; min-height: 38px; padding: 7px 11px;
   border: 1px solid var(--border); border-radius: 9px; background: var(--surface2);
   color: var(--text); font: 500 .78rem Inter, sans-serif; cursor: pointer;
@@ -2064,14 +2064,45 @@ header h1 {
 #mode-icon svg { width: 19px; height: 19px; }
 .mode-chevron { width: 14px; height: 14px; margin-left: 13px; fill: none; stroke: var(--muted); stroke-width: 1.5; transition: transform var(--transition); }
 #mode-toggle[aria-expanded="true"] .mode-chevron { transform: rotate(180deg); }
-#mode-menu {
+#mode-menu, #faction-list {
   position: absolute; top: calc(100% + 9px); left: 50%; transform: translateX(-50%);
   width: 274px; max-width: calc(100vw - 28px); padding: 5px;
   background: var(--surface-solid); border: 1px solid var(--border-strong); border-radius: 12px;
   box-shadow: var(--shadow-card);
 }
-#mode-menu[hidden] { display: none; }
-#mode-menu button {
+#mode-menu[hidden], .pool-count:empty { display: none; }
+.pool-count { color: var(--text); font-variant-numeric: tabular-nums; }
+#factions { position: relative; }
+#factions summary { list-style: none; }
+#factions summary::-webkit-details-marker { display: none; }
+#factions summary:hover, #factions[open] summary, #factions summary.active {
+  color: var(--accent-hover); border-color: var(--accent-border); background: var(--accent-dim);
+}
+#factions[open] .mode-chevron { transform: rotate(180deg); }
+#factions #faction-list {
+  left: 0; transform: none; width: 246px; max-height: min(65vh, 390px); overflow-y: auto;
+}
+#factions #faction-list button { min-height: 36px; padding: 7px 9px; font-size: .78rem; }
+#faction-list button span { display: flex; gap: 3px; width: 35px; color: var(--muted); }
+#faction-list strong { margin-left: auto; font-variant-numeric: tabular-nums; }
+#faction-list button:is(:hover, :focus-visible, [aria-pressed=true]) { background: var(--accent-dim); }
+@media (max-width: 620px) {
+  .builder-bar:has(#factions:not([hidden])) { grid-template-columns: 1fr; }
+  #factions { position: static; }
+  #factions #faction-list { left: .75rem; top: 48px; }
+}
+@media (min-width: 1025px) and (max-width: 1240px) {
+  #filter-row:has(.pool-count:not(:empty)) .filter-pill-label { display: none; }
+  #filter-row:has(.pool-count:not(:empty)) .filter-pill { padding-inline: 6px; }
+}
+@media (max-width: 700px) {
+  #filter-row:has(.pool-count:not(:empty)) { flex-wrap: wrap; gap: 6px; }
+  #filter-row:has(.pool-count:not(:empty)) .search-wrap { order: 1; flex: 1 0 calc(100% - 146px); }
+  #filter-row:has(.pool-count:not(:empty)) #card-sort { order: 2; }
+  #filter-row:has(.pool-count:not(:empty)) .filter-pill { gap: 3px; padding-inline: 3px; }
+  #filter-row:has(.pool-count:not(:empty)) .filter-pill-icon { width: 15px; height: 15px; }
+}
+#mode-menu button, #faction-list button {
   display: flex; align-items: center; gap: 11px; width: 100%; min-height: 60px; padding: 10px;
   border: 1px solid transparent; border-radius: 8px; background: transparent;
   color: var(--text); text-align: left; font-family: inherit; cursor: pointer;
