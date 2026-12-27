@@ -101,7 +101,7 @@ async function getPlayerRows(env, eventId, viewerId = null) {
 
 async function getMatchRows(env, eventId) {
   const result = await env.DB.prepare(`SELECT match_id,
-    player1_id, player2_id, p1_pick, p2_pick, winner_id, status
+    player1_id, player2_id, p1_pick, p2_pick, winner_id, status, games, dq_id
     FROM event_matches WHERE event_id = ?`).bind(eventId).all();
   return result.results;
 }
@@ -124,6 +124,8 @@ function matchMapFromRows(rows) {
     p1Pick: row.p1_pick,
     p2Pick: row.p2_pick,
     winnerId: row.winner_id,
+    games: JSON.parse(row.games),
+    dqId: row.dq_id,
     status: row.status,
   }]));
 }
@@ -234,25 +236,30 @@ export async function loadEventPreview(env, eventId) {
   };
 }
 
-async function persistBracket(env, eventId, bracket) {
+async function persistBracket(env, eventId, bracket, previousToken) {
+  // Only the writer that claimed this snapshot may update its match rows.
+  const token = crypto.randomUUID();
   const statements = [
     env.DB.prepare(`UPDATE events SET
-      status = ?,
+      bracket_token = ?, status = ?,
       completed_at = CASE WHEN ? = 'completed' THEN COALESCE(completed_at, unixepoch()) ELSE NULL END,
       updated_at = unixepoch()
-      WHERE id = ?`).bind(
+      WHERE id = ? AND bracket_token = ?`).bind(
+      token, bracket.completed ? 'completed' : 'live',
       bracket.completed ? 'completed' : 'live',
-      bracket.completed ? 'completed' : 'live',
-      eventId,
+      eventId, previousToken,
     ),
     ...bracket.matches.map(match => env.DB.prepare(`UPDATE event_matches
-      SET player1_id = ?, player2_id = ?, p1_pick = ?, p2_pick = ?, winner_id = ?, status = ?, updated_at = unixepoch()
-      WHERE event_id = ? AND match_id = ?`).bind(
+      SET player1_id = ?, player2_id = ?, p1_pick = ?, p2_pick = ?, winner_id = ?, status = ?,
+          games = ?, dq_id = ?, updated_at = unixepoch()
+      WHERE event_id = ? AND match_id = ?
+        AND EXISTS (SELECT 1 FROM events WHERE id = ? AND bracket_token = ?)`).bind(
       match.player1Id, match.player2Id, match.p1Pick, match.p2Pick, match.winnerId, match.status,
-      eventId, match.matchId,
+      JSON.stringify(match.games), match.dqId, eventId, match.matchId, eventId, token,
     )),
   ];
-  await env.DB.batch(statements);
+  const [update] = await env.DB.batch(statements);
+  if (!update.meta.changes) throw new HttpError(409, 'Bracket changed. Check the current score and try again.');
 }
 
 async function listEvents(env) {
@@ -557,7 +564,7 @@ async function reportMatch(request, env, eventId, matchId) {
   const matchMap = matchMapFromRows(matchRows);
   const match = matchMap.get(matchId);
   if (!match) throw new HttpError(404, 'Match not found.');
-  if (!['ready', 'disputed'].includes(match.status)) {
+  if (match.status !== 'ready' || body.game !== match.games.length + 1) {
     throw new HttpError(409, 'This match cannot be reported right now.');
   }
   if (user.id !== match.player1Id && user.id !== match.player2Id) {
@@ -579,7 +586,7 @@ async function reportMatch(request, env, eventId, matchId) {
   else match.p2Pick = body.winnerId;
 
   const bracket = recomputeBracket(playerRows.map(row => ({ userId: row.user_id, seed: row.seed })), matchMap);
-  await persistBracket(env, eventId, bracket);
+  await persistBracket(env, eventId, bracket, eventRow.bracket_token);
   return json(await buildDetailPayload(env, eventId, user));
 }
 
@@ -604,21 +611,53 @@ async function resolveMatch(request, env, eventId, matchId) {
     throw new HttpError(409, 'Both players must be seated before choosing a winner.');
   }
 
-  const winnerId = body.winnerId === null ? null : body.winnerId;
-  if (winnerId !== null && winnerId !== target.player1Id && winnerId !== target.player2Id) {
-    throw new HttpError(400, 'Choose a valid winner or clear the match.');
+  const editable = matchMap.get(matchId);
+  const done = target.status === 'done';
+  if (body.game !== editable.games.length + 1 || done !== (body.action === 'reopen')) {
+    throw new HttpError(409, 'Match changed. Check the current score.');
+  }
+  editable.p1Pick = null;
+  editable.p2Pick = null;
+  switch (body.action) {
+    case 'game':
+    case 'dq': {
+      const { playerId } = body;
+      if (playerId !== target.player1Id && playerId !== target.player2Id) {
+        throw new HttpError(400, 'Choose a player in this match.');
+      }
+      if (body.action === 'dq') {
+        editable.dqId = playerId;
+        editable.winnerId = playerId === target.player1Id ? target.player2Id : target.player1Id;
+      } else {
+        editable.p1Pick = editable.p2Pick = playerId;
+      }
+      break;
+    }
+    case 'undo':
+      if (!editable.games.length || target.status === 'disputed') {
+        throw new HttpError(409, 'Resolve any dispute before undoing a game.');
+      }
+      editable.games.pop();
+      break;
+    case 'reopen':
+      if (!editable.dqId) editable.games.pop();
+      editable.dqId = null;
+      editable.winnerId = null;
+      break;
+    default:
+      throw new HttpError(400, 'Unknown match action.');
   }
 
   const downstream = downstreamMatchIds(current.matches, matchId);
   let affectedCount = 0;
   for (const id of downstream) {
     const m = matchMap.get(id);
-    if (m && m.status !== 'bye' && (m.winnerId != null || m.p1Pick != null || m.p2Pick != null)) {
+    if (m && m.status !== 'bye' && (m.games.length || m.winnerId != null || m.p1Pick != null || m.p2Pick != null)) {
       affectedCount += 1;
     }
   }
 
-  if (winnerId !== target.winnerId && affectedCount > 0 && body.confirmReset !== true) {
+  if (done && affectedCount > 0 && body.confirmReset !== true) {
     return json({
       error: 'Changing this match will reset downstream match results.',
       requiresConfirm: true,
@@ -626,24 +665,12 @@ async function resolveMatch(request, env, eventId, matchId) {
     }, 409);
   }
 
-  const editable = matchMap.get(matchId);
-  editable.winnerId = winnerId;
-  editable.p1Pick = null;
-  editable.p2Pick = null;
-
-  if (winnerId !== target.winnerId) {
-    for (const id of downstream) {
-      const m = matchMap.get(id);
-      if (m) {
-        m.winnerId = null;
-        m.p1Pick = null;
-        m.p2Pick = null;
-      }
-    }
+  if (done) {
+    for (const id of downstream) matchMap.delete(id);
   }
 
   const nextBracket = recomputeBracket(bracketInput, matchMap);
-  await persistBracket(env, eventId, nextBracket);
+  await persistBracket(env, eventId, nextBracket, eventRow.bracket_token);
   return json(await buildDetailPayload(env, eventId, admin));
 }
 
