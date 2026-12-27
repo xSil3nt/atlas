@@ -243,7 +243,7 @@ body > header:has(#atlas-menu[open]) { z-index: 95; }
 :where(.atlas-panel, .atlas-dialog) a { color: var(--accent-hover); }
 :where(.atlas-panel, .atlas-dialog) p { color: var(--muted); }
 
-:where(.atlas-panel, .atlas-dialog) :is(button, input, select, textarea) {
+:where(.atlas-panel, .atlas-dialog, .tournament-banner__actions) :is(button, input, select, textarea) {
   min-height: 36px;
   max-width: 100%;
   padding: .42rem .68rem;
@@ -261,7 +261,7 @@ body > header:has(#atlas-menu[open]) { z-index: 95; }
   background: var(--surface2);
   border-color: var(--border-strong);
 }
-:where(.atlas-dialog, .atlas-panel) button:where(:disabled) { opacity: .48; cursor: default; }
+:where(.atlas-dialog, .atlas-panel, .tournament-banner__actions) button:where(:disabled) { opacity: .48; cursor: default; }
 
 :where(.atlas-panel) :where(input[type="checkbox"], input[type="radio"]) { min-height: auto; }
 .atlas-panel fieldset {
@@ -316,26 +316,26 @@ body > header:has(#atlas-menu[open]) { z-index: 95; }
   color: var(--danger);
 }
 
-:is(.atlas-dialog, .atlas-panel, .sidebar-btn-row) .atlas-primary {
+:is(.atlas-dialog, .atlas-panel, .sidebar-btn-row, .tournament-banner__actions) .atlas-primary {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--on-accent);
   font-weight: 600;
 }
 
-:is(.atlas-dialog, .atlas-panel, .sidebar-btn-row) .atlas-primary:hover:not(:disabled) {
+:is(.atlas-dialog, .atlas-panel, .sidebar-btn-row, .tournament-banner__actions) .atlas-primary:hover:not(:disabled) {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
   color: var(--on-accent);
 }
 
-:is(.atlas-dialog, .atlas-panel) .atlas-ghost {
+:is(.atlas-dialog, .atlas-panel, .tournament-banner__actions) .atlas-ghost {
   background: transparent;
   border-color: var(--border);
   color: var(--muted);
 }
 
-:is(.atlas-dialog, .atlas-panel) .atlas-ghost:hover:not(:disabled) {
+:is(.atlas-dialog, .atlas-panel, .tournament-banner__actions) .atlas-ghost:hover:not(:disabled) {
   color: var(--text);
   background: var(--hover-bg);
 }
