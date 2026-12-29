@@ -1,3 +1,4 @@
+import { bracketLayout } from './bracket-layout.js';
 import './event-dashboard.css';
 import { accountRequest, atlasAccount } from './account-menu.js';
 import { identity } from './inventory.js';
@@ -759,13 +760,9 @@ export function mountEventDashboard(root, {
     }
     section.append(head);
 
-    const visibleMatches = matches.filter(m => m.status !== 'skipped');
-    const winners = visibleMatches.filter(m => m.bracket === 'winners');
-    const losers = visibleMatches.filter(m => m.bracket === 'losers');
-    const finals = visibleMatches.filter(m => m.bracket === 'finals');
-
-    const maxW = winners.reduce((max, m) => Math.max(max, m.round), 0);
-    const maxL = losers.reduce((max, m) => Math.max(max, m.round), 0);
+    const layout = bracketLayout(matches);
+    const number = m => layout.numbers.get(m.matchId);
+    const directSeeds = new Set(matches.filter(m => m.status === 'bye' && m.bracket === 'winners').map(m => m.winnerId));
 
     const renderSlot = (playerId, match, isLiveLimited) => {
       const row = el('div', null, 'event-bracket-slot');
@@ -777,7 +774,7 @@ export function mountEventDashboard(root, {
       if (match.winnerId === playerId) row.classList.add('is-winner');
       else if (match.winnerId && match.winnerId !== playerId) row.classList.add('is-loser');
 
-      const slotDraggable = canEditSeeds && Boolean(playerId) && isInitialSeedMatch(match, players.length);
+      const slotDraggable = canEditSeeds && Boolean(playerId) && (isInitialSeedMatch(match, players.length) || directSeeds.has(playerId));
       if (slotDraggable) {
         row.classList.add('is-seed-draggable');
         row.dataset.seedUserId = playerId;
@@ -808,7 +805,7 @@ export function mountEventDashboard(root, {
       const building = limited && ids.some(id => !playerById.get(id)?.hasDeck);
       const canManage = admin && event.status !== 'open' && (active || match.status === 'done');
       const top = el('div', null, 'event-bracket-match__top');
-      const label = el('span', match.matchId, 'event-bracket-match__id');
+      const label = el('span', String(number(match)), 'event-bracket-match__id');
       top.append(label);
       if (active && event.status === 'live') {
         label.textContent += ` · Game ${game}`;
@@ -825,6 +822,12 @@ export function mountEventDashboard(root, {
       }
 
       const rows = ids.map(id => renderSlot(id, match, limited));
+      layout.inputs.get(match.matchId).forEach((source, i) => {
+        if (ids[i]) return;
+        if (match.isReset) rows[i].textContent = i ? 'Loser of ' + layout.numbers.get('GF-1') : 'If necessary';
+        else if (match.bracket === 'finals' && i) rows[i].textContent = 'Winner of Losers Bracket';
+        else if (source && !source.winner) rows[i].textContent = 'Loser of ' + layout.numbers.get(source.id);
+      });
       card.append(top, ...rows);
       let choosingDQ = false;
       const canReport = playing && !disputed;
@@ -889,12 +892,12 @@ export function mountEventDashboard(root, {
           if (menu.togglePopover()) menu.firstElementChild.focus();
         });
         more.className = 'event-bracket-match__edit atlas-ghost';
-        more.setAttribute('aria-label', `Match actions for ${match.matchId}`);
+        more.setAttribute('aria-label', `Match actions for ${number(match)}`);
         const initialLabel = label.textContent;
         const toggleDQ = () => {
           choosingDQ = !choosingDQ;
           more.textContent = choosingDQ ? 'Cancel' : '⋯';
-          more.setAttribute('aria-label', choosingDQ ? 'Cancel' : `Match actions for ${match.matchId}`);
+          more.setAttribute('aria-label', choosingDQ ? 'Cancel' : `Match actions for ${number(match)}`);
           label.textContent = choosingDQ ? 'Disqualify from set' : initialLabel;
           const badge = top.querySelector('.atlas-pill');
           if (badge) badge.hidden = choosingDQ;
@@ -922,33 +925,27 @@ export function mountEventDashboard(root, {
       return card;
     };
 
-    const renderGroup = (groupTitle, groupMatches, roundNameFn) => {
-      if (!groupMatches.length) return;
-      const groupWrap = el('div', null, 'event-bracket-group');
-      groupWrap.append(el('h5', groupTitle, 'event-bracket-group__title'));
-
-      const scroll = el('div', null, 'event-bracket-scroll');
+    const scroll = el('div', null, 'event-bracket-scroll');
+    section.append(scroll);
+    for (const columns of [layout.top, layout.bottom]) {
+      if (!columns.length) continue;
       const grid = el('div', null, 'event-bracket-rounds');
-
-      const roundNumbers = [...new Set(groupMatches.map(m => m.round))].sort((a, b) => a - b);
-      for (const r of roundNumbers) {
-        const roundCol = el('div', null, 'event-bracket-round');
-        const roundMatches = groupMatches.filter(m => m.round === r).sort((a, b) => a.position - b.position);
-        roundCol.append(el('div', roundNameFn(r, roundMatches[0]), 'event-bracket-round__title'));
-        const listWrap = el('div', null, 'event-bracket-round__matches');
-        for (const m of roundMatches) listWrap.append(renderMatchCard(m));
-        roundCol.append(listWrap);
-        grid.append(roundCol);
+      const cards = new Map();
+      for (const column of columns) {
+        const col = el('div', null, 'event-bracket-round');
+        const list = el('div', null, 'event-bracket-round__matches');
+        if (column.matches.some(m => m.isReset)) col.classList.add('has-reset');
+        for (const m of column.matches) {
+          const card = renderMatchCard(m);
+          cards.set(m.matchId, card);
+          list.append(card);
+        }
+        col.append(el('div', column.title, 'event-bracket-round__title'), list);
+        grid.append(col);
       }
-
       scroll.append(grid);
-      groupWrap.append(scroll);
-      section.append(groupWrap);
-    };
-
-    renderGroup('Winners Bracket', winners, r => (r === maxW ? 'Winners Finals' : `Winners R${r}`));
-    renderGroup('Losers Bracket', losers, r => (r === maxL ? 'Losers Finals' : `Losers R${r}`));
-    renderGroup('Grand Finals', finals, r => (r === 2 ? 'Grand Finals Reset' : 'Grand Finals'));
+      connectBracket(grid, cards, layout.inputs);
+    }
 
     if (canEditSeeds) attachBracketSlotDrag(section, event, players);
 
@@ -1491,4 +1488,32 @@ export function mountEventDashboard(root, {
       layout.remove();
     },
   };
+}
+
+// Draw only winner advances within this grid. Loser drops use numbered labels.
+function connectBracket(grid, cards, inputs) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(ns, 'path');
+  svg.append(path);
+  grid.append(svg);
+  const observer = new ResizeObserver(() => {
+    if (!grid.isConnected) return observer.disconnect();
+    const segments = [];
+    for (const [id, target] of cards) {
+      for (const source of inputs.get(id)) {
+        const from = source?.winner && cards.get(source.id);
+        if (!from) continue;
+        const x = from.offsetLeft + from.offsetWidth;
+        const end = target.offsetLeft;
+        const y = from.offsetTop + from.offsetHeight / 2;
+        const to = target.offsetTop + target.offsetHeight / 2;
+        segments.push(`M${x} ${y} H${(x + end) / 2} V${to} H${end}`);
+      }
+    }
+    path.setAttribute('d', segments.join(' '));
+  });
+  observer.observe(grid);
+  for (const card of cards.values()) observer.observe(card);
 }

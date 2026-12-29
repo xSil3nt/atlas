@@ -1,3 +1,4 @@
+import { bracketLayout } from '../shared/bracket-layout.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -171,4 +172,41 @@ test('Player picks agreement, disagreement, and downstream reset on admin edit',
   assert.ok(downstream.has('GF-1'));
   assert.ok(downstream.has('GF-2'));
   assert.equal(downstream.has('W1-2'), false);
+});
+
+test('12-player events preserve legacy semifinal drops and use straight drops for new events', () => {
+  const players = makePlayers(12);
+  const routes = version => buildDoubleElimBracket(players, version).matches
+    .filter(m => m.bracket === 'winners' && [2, 3].includes(m.round)).map(m => m.loserTo.matchId);
+  const quarters = ['L2-4', 'L2-3', 'L2-2', 'L2-1'];
+  assert.deepEqual(routes(1), [...quarters, 'L4-2', 'L4-1']);
+  assert.deepEqual(routes(2), [...quarters, 'L4-1', 'L4-2']);
+  const view = bracketLayout(buildDoubleElimBracket(players, 2).matches);
+  assert.deepEqual(view.top.map(c => c.title), ['Round 1', 'Round 2', 'Round 3', 'Semifinals', 'Finals']);
+  assert.deepEqual(view.bottom.map(c => c.title), [1, 2, 3, 4, 5].map(i => `Losers Round ${i}`));
+  assert.deepEqual(view.inputs.get('L2-4').map(s => view.numbers.get(s.id)), [5, 4]);
+  assert.equal(view.numbers.get('L2-4'), 9);
+  assert.equal(view.numbers.get('GF-2'), 23);
+});
+
+test('bye compression preserves every playable match and its number through completion', () => {
+  for (let n = 2; n <= 32; n++) {
+    const players = makePlayers(n);
+    const saved = new Map();
+    const initial = bracketLayout(buildDoubleElimBracket(players, 2).matches).numbers;
+    assert.equal(initial.size, n === 2 ? 1 : 2 * n - 1);
+    for (;;) {
+      const bracket = recomputeBracket(players, saved, 2);
+      const view = bracketLayout(bracket.matches);
+      for (const m of bracket.matches.filter(m => ['ready', 'done'].includes(m.status))) {
+        assert.ok(view.numbers.has(m.matchId));
+        assert.equal(view.numbers.get(m.matchId), initial.get(m.matchId));
+      }
+      if (bracket.completed) break;
+      const match = bracket.matches.find(m => m.status === 'ready');
+      assert.ok(match && !saved.has(match.matchId));
+      saved.set(match.matchId, { ...match, winnerId: match.player2Id });
+    }
+    assert.equal(saved.size, initial.size);
+  }
 });
