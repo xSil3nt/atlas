@@ -74,6 +74,7 @@ test('full Constructed tournament lifecycle: create, join, seed, submit decks, s
   const created = await (await call(f, '/api/events', 'admin', 'POST', { title: 'Friday Constructed', mode: 'normal' })).json();
   const eventId = created.event.id;
   assert.equal(created.event.status, 'open');
+  assert.equal(created.routingVersion, 2);
   assert.equal(created.event.signupClosesAt, null);
 
   // Players join; p1 submits deck inline on join; p2..p4 join cleanly

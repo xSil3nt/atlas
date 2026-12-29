@@ -13,7 +13,7 @@ export function seedOrder(size) {
   return order;
 }
 
-function buildTemplate(playerCount) {
+function buildTemplate(playerCount, routingVersion) {
   if (!Number.isInteger(playerCount) || playerCount < 2) return [];
   if (playerCount === 2) {
     return [{
@@ -47,9 +47,10 @@ function buildTemplate(playerCount) {
         loserTo = { matchId: `L1-${Math.ceil(pos / 2)}`, slot: pos % 2 === 1 ? 1 : 2 };
       } else {
         const lr = 2 * (r - 1);
+        // Both versions reverse even rounds. Only legacy events swap halves on odd rounds.
         const targetPos = r % 2 === 0
           ? count - pos + 1
-          : (count === 1 ? 1 : ((pos - 1 + count / 2) % count) + 1);
+          : (routingVersion === 2 || count === 1 ? pos : ((pos - 1 + count / 2) % count) + 1);
         loserTo = { matchId: `L${lr}-${targetPos}`, slot: 1 };
       }
 
@@ -193,9 +194,9 @@ function computePlacements(players, matches) {
   return placements;
 }
 
-export function recomputeBracket(players, savedByMatchId = new Map()) {
+export function recomputeBracket(players, savedByMatchId = new Map(), routingVersion = 1) {
   const sorted = [...players].sort((a, b) => (a.seed ?? 0) - (b.seed ?? 0));
-  const template = buildTemplate(sorted.length);
+  const template = buildTemplate(sorted.length, routingVersion);
   if (!template.length) {
     return { matches: [], completed: false, championId: null, placements: [] };
   }
@@ -361,8 +362,8 @@ export function recomputeBracket(players, savedByMatchId = new Map()) {
   return { matches, completed, championId, placements };
 }
 
-export function buildDoubleElimBracket(players) {
-  return recomputeBracket(players, new Map());
+export function buildDoubleElimBracket(players, routingVersion = 1) {
+  return recomputeBracket(players, new Map(), routingVersion);
 }
 
 export function downstreamMatchIds(matches, startMatchId) {

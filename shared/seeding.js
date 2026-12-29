@@ -93,7 +93,7 @@ export function buildOptimisticSeedDetail(detail, nextIds) {
   const me = detail.me
     ? { ...detail.me, seed: players.find(p => p.userId === detail.me.userId)?.seed ?? detail.me.seed }
     : null;
-  const preview = buildDoubleElimBracket(players.map(p => ({ userId: p.userId, seed: p.seed })));
+  const preview = buildDoubleElimBracket(players.map(p => ({ userId: p.userId, seed: p.seed })), detail.routingVersion);
 
   return {
     ...detail,

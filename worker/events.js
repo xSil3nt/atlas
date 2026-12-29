@@ -166,10 +166,10 @@ async function buildDetailPayload(env, eventId, user) {
   const bracketInput = playerRows.map(row => ({ userId: row.user_id, seed: row.seed }));
   let bracket;
   if (eventRow.status === 'open') {
-    bracket = buildDoubleElimBracket(bracketInput);
+    bracket = buildDoubleElimBracket(bracketInput, eventRow.routing_version);
   } else {
     const matchRows = await getMatchRows(env, eventId);
-    bracket = recomputeBracket(bracketInput, matchMapFromRows(matchRows));
+    bracket = recomputeBracket(bracketInput, matchMapFromRows(matchRows), eventRow.routing_version);
   }
 
   return {
@@ -177,6 +177,7 @@ async function buildDetailPayload(env, eventId, user) {
     event: presentEvent({ ...eventRow, player_count: playerRows.length }, clock),
     players,
     me,
+    routingVersion: eventRow.routing_version,
     matches: bracket.matches,
     placements: bracket.placements,
     championId: bracket.championId,
@@ -184,7 +185,7 @@ async function buildDetailPayload(env, eventId, user) {
 }
 
 export async function loadEventPreview(env, eventId) {
-  const eventRow = await env.DB.prepare(`SELECT e.id, e.title, e.mode, e.pack_count, e.status,
+  const eventRow = await env.DB.prepare(`SELECT e.id, e.title, e.mode, e.pack_count, e.status, e.routing_version,
       u.display_name AS host_name,
       (SELECT COUNT(*) FROM event_players p WHERE p.event_id = e.id) AS player_count
     FROM events e JOIN users u ON u.id = e.created_by WHERE e.id = ?`).bind(eventId).first();
@@ -203,6 +204,7 @@ export async function loadEventPreview(env, eventId) {
     const bracket = recomputeBracket(
       playerRows.map(row => ({ userId: row.user_id, seed: row.seed })),
       matchMapFromRows(matchRows),
+      eventRow.routing_version,
     );
     if (bracket.championId) {
       const champ = playerRows.find(row => row.user_id === bracket.championId);
@@ -284,8 +286,8 @@ async function createEvent(request, env) {
   }
   const signupClosesAt = parseSignupClosesAt(body.signupClosesAt, { requireFuture: true });
   const id = randomToken();
-  await env.DB.prepare(`INSERT INTO events(id, title, mode, pack_count, signup_closes_at, created_by, public_decks)
-    VALUES (?, ?, ?, ?, ?, ?, ?)`).bind(id, title, mode, packCount, signupClosesAt, admin.id, Number(body.publicDecks === true)).run();
+  await env.DB.prepare(`INSERT INTO events(id, title, mode, pack_count, signup_closes_at, created_by, public_decks, routing_version)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 2)`).bind(id, title, mode, packCount, signupClosesAt, admin.id, Number(body.publicDecks === true)).run();
   const detail = await buildDetailPayload(env, id, admin);
   return json(detail, 201);
 }
@@ -433,7 +435,7 @@ async function startEvent(request, env, eventId) {
   const playerRows = await getRoster(env, eventId);
   if (playerRows.length < 2) throw new HttpError(409, 'At least 2 players are needed to start.');
 
-  const bracket = buildDoubleElimBracket(playerRows.map(row => ({ userId: row.user_id, seed: row.seed })));
+  const bracket = buildDoubleElimBracket(playerRows.map(row => ({ userId: row.user_id, seed: row.seed })), eventRow.routing_version);
   const writes = await env.DB.batch([
     env.DB.prepare(`UPDATE events SET status = 'live', signups_closed = 1,
       started_at = unixepoch(), updated_at = unixepoch()
@@ -595,7 +597,7 @@ async function saveReport(env, eventId, matchId, user, body) {
   if (user.id === match.player1Id) match.p1Pick = body.winnerId;
   else match.p2Pick = body.winnerId;
 
-  const bracket = recomputeBracket(playerRows.map(row => ({ userId: row.user_id, seed: row.seed })), matchMap);
+  const bracket = recomputeBracket(playerRows.map(row => ({ userId: row.user_id, seed: row.seed })), matchMap, eventRow.routing_version);
   return persistBracket(env, eventId, bracket, eventRow.bracket_token);
 }
 
@@ -612,7 +614,7 @@ async function resolveMatch(request, env, eventId, matchId) {
   const matchRows = await getMatchRows(env, eventId);
   const matchMap = matchMapFromRows(matchRows);
   const bracketInput = playerRows.map(row => ({ userId: row.user_id, seed: row.seed }));
-  const current = recomputeBracket(bracketInput, matchMap);
+  const current = recomputeBracket(bracketInput, matchMap, eventRow.routing_version);
 
   const target = current.matches.find(match => match.matchId === matchId);
   if (!target) throw new HttpError(404, 'Match not found.');
@@ -678,7 +680,7 @@ async function resolveMatch(request, env, eventId, matchId) {
     for (const id of downstream) matchMap.delete(id);
   }
 
-  const nextBracket = recomputeBracket(bracketInput, matchMap);
+  const nextBracket = recomputeBracket(bracketInput, matchMap, eventRow.routing_version);
   if (!await persistBracket(env, eventId, nextBracket, eventRow.bracket_token)) {
     throw new HttpError(409, 'Bracket changed. Check the score and try again.');
   }
