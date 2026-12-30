@@ -1,3 +1,4 @@
+import { queueRoute } from './card-queue.js';
 import { buildCardCatalog } from '../shared/catalog.js';
 import { catalogFrom } from '../packs/src/pack.js';
 import { pinnedCardUrl } from '../shared/cards-source.js';
@@ -344,6 +345,7 @@ async function saveChanges(request, env) {
 
 export async function cardEditorRoute(request, env, url) {
   try {
+    if (url.pathname === '/api/admin/cards/queue') return await queueRoute(request, env, url, { currentMetadata, resolveCommitAuthor });
     if (url.pathname === '/api/admin/cards') return await getEditor(request, env);
     if (url.pathname === '/api/admin/cards/image') return await uploadImage(request, env);
     if (url.pathname === '/api/admin/cards/commit') return await saveChanges(request, env);

@@ -167,7 +167,7 @@ function cleanGitEmail(value, fallback) {
   return fallback;
 }
 
-export async function prepareCardCommit({ token, baseSha, changes, message, author, committer, fetchImpl = fetch }) {
+export async function prepareCardCommit({ token, baseSha, expectedHead = baseSha, changes, message, author, committer, fetchImpl = fetch }) {
   if (!isCatalogSha(baseSha)) throw new Error('A valid base catalog revision is required.');
   if (!token) throw new Error('A GitHub installation token is required.');
   if (typeof message !== 'string' || !message.trim() || message.length > 120) throw new Error('A short commit message is required.');
@@ -194,7 +194,7 @@ export async function prepareCardCommit({ token, baseSha, changes, message, auth
   }));
 
   const headSha = await readCardHead(token, { fetchImpl });
-  if (headSha !== baseSha) {
+  if (headSha !== expectedHead) {
     const error = new Error('The card repository changed. Reload the catalog and review your edits.');
     error.status = 409;
     error.currentSha = headSha;

@@ -1,6 +1,7 @@
 import './card-editor.css';
+import { mountQueue } from './card-queue.js';
 import { RESOURCES } from './catalog.js';
-import { el, makeOperationKey, tokenIcon } from './dom.js';
+import { el, tokenIcon } from './dom.js';
 import { atlasAccount, accountRequest } from './account-menu.js';
 import { isCatalogSha, pinnedCardUrl, repoUrl } from './cards-source.js';
 import { findDuplicateCardNames, inspectPng, validateCardCatalog, validateCardChanges, validateCardPath } from './card-editor-validation.js';
@@ -115,18 +116,13 @@ function renderAbilityNodes(target, text) {
 export function mountCardEditor({
   root = document.getElementById('admin-card-editor'),
   request = accountRequest,
-  uploadImage = ({ operationId: id, path, bytes, sha256: hash, baseSha }) => request('/api/admin/cards/image', {
-    method: 'POST', body: new Blob([bytes], { type: 'image/png' }), headers: {
-      'Content-Type': 'image/png', 'X-Atlas-Operation': id, 'X-Atlas-Path': path, 'X-Atlas-SHA256': hash,
-      'X-Atlas-Base-SHA': baseSha,
-    },
-  }),
   canEdit = () => atlasAccount()?.role === 'Admin' || atlasAccount()?.role === 'admin',
 } = {}) {
   if (!root) throw new Error('Card editor needs a mount element.');
   let metadata = null;
+  let published = null;
   let headSha = '';
-  const cardImageUrl = path => (path ? (headSha ? pinnedCardUrl(headSha, path) : repoUrl(path)) : '');
+  const cardImageUrl = path => queue.image(path) || (path ? (headSha ? pinnedCardUrl(headSha, path) : repoUrl(path)) : '');
   let deckReferences = {};
   let deckReferencesComplete = true;
   let selectedPath = '';
@@ -198,10 +194,42 @@ export function mountCardEditor({
   clearEditor();
   layout.append(results, editor);
   root.append(header, layout);
+  const queue = mountQueue({
+    request, container: root, selectCard,
+    canDiscard: row => !dirty || selectedPath !== row.card?.path,
+    onSaved(path, failure) {
+      if (dirty || selectedPath !== path) return;
+      const notice = editor.querySelector('.card-editor-form-status');
+      if (notice) setStatus(notice, queue.status(path), failure ? 'error' : 'success');
+    },
+    onPublish(result) {
+      published = result.metadata;
+      headSha = result.headSha;
+      setStatus(status, result.synced ? 'Published' : 'Published · Catalog refresh pending', result.synced ? 'success' : 'warning');
+    },
+    onChange(drafts, optimistic = false) {
+      if (!published) return;
+      metadata = copy(published);
+      for (const { original, card } of drafts) {
+        if (!original && !card) continue;
+        const i = metadata.cards.findIndex(item => item.path === (original || card).path);
+        if (i >= 0) metadata.cards.splice(i, 1, ...(card ? [card] : []));
+        else if (card) metadata.cards.push(card);
+      }
+      if (optimistic) return;
+      renderList();
+      if (!dirty && selectedPath) {
+        const selected = cards().find(item => item.path === selectedPath);
+        if (selected) renderForm(copy(selected));
+        else { selectedPath = ''; clearEditor(); }
+      }
+    },
+  });
 
   function cards() { return Array.isArray(metadata?.cards) ? metadata.cards : []; }
 
   function renderList() {
+    queue.select(selectedPath);
     if (!metadata) return;
     const query = search.value.trim().toLocaleLowerCase();
     const matching = cards().filter(card => {
@@ -221,7 +249,17 @@ export function mountCardEditor({
       const image = element('img', 'card-editor-thumb'); image.alt = ''; image.loading = 'lazy'; image.src = cardImageUrl(card.path);
       image.onerror = () => { image.hidden = true; };
       const caption = element('span', 'card-editor-caption');
-      caption.append(element('span', 'card-editor-caption-name', card.name || 'Unnamed card'));
+      const nameRow = element('span', 'card-editor-caption-name-row');
+      nameRow.append(element('span', 'card-editor-caption-name', card.name || 'Unnamed card'));
+      const queuedKind = queue.kind(card.path);
+      if (queuedKind === 'add' || queuedKind === 'edit') {
+        const badge = element('span', 'card-editor-queue-dot');
+        badge.dataset.kind = queuedKind;
+        badge.title = queuedKind === 'add' ? 'Queued new card' : 'Queued edit';
+        badge.setAttribute('aria-label', badge.title);
+        nameRow.append(badge);
+      }
+      caption.append(nameRow);
       caption.append(element('span', 'card-editor-caption-meta', [card.id ? `#${card.id}` : '', card.group || card.deck || ''].filter(Boolean).join(' · ')));
       select.append(image, caption);
       select.setAttribute('aria-label', cardCaption(card));
@@ -271,6 +309,7 @@ export function mountCardEditor({
 
   function renderForm(draft) {
     const existing = draftKind === 'edit' ? draft : null;
+    queue.select(selectedPath);
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     previewUrl = '';
     pickedImage = null;
@@ -287,6 +326,7 @@ export function mountCardEditor({
       (list.querySelector('[aria-pressed="true"]') ?? search).focus();
     });
     identity.append(back, identityTitle, identityMeta);
+    if (queue.busy(draft.path)) identity.append(element('p', 'card-queue-warning', 'Another admin has pending changes to this card.'));
 
     const form = element('form', 'card-editor-form');
     form.noValidate = true;
@@ -436,10 +476,13 @@ export function mountCardEditor({
     };
     updateCardPreview();
 
-    const liveNotice = element('p', 'card-editor-form-status', draftKind === 'add' ? 'New card · not saved' : 'No unsaved changes');
+    const liveNotice = element('p', 'card-editor-form-status', draftKind === 'add' ? 'New card · not saved' : queue.status(draft.path));
     liveNotice.setAttribute('role', 'status');
 
+    let readId = 0;
     async function handleImageFile(file) {
+      const currentRead = ++readId;
+      save.disabled = false;
       pickedImage = null;
       artFilename.textContent = '';
       if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -453,7 +496,9 @@ export function mountCardEditor({
         artPicker.value = ''; setStatus(liveNotice, 'PNG must be 1 MB or smaller.', 'error'); return;
       }
       try {
+        save.disabled = true;
         const bytes = new Uint8Array(await file.arrayBuffer());
+        if (!form.isConnected || currentRead !== readId) return;
         const dims = inspectPng(bytes);
         pickedImage = { file, bytes };
         previewUrl = URL.createObjectURL(file);
@@ -464,6 +509,8 @@ export function mountCardEditor({
         dirty = true;
       } catch (error) {
         artPicker.value = ''; setStatus(liveNotice, error.message || 'This file is not a valid PNG.', 'error');
+      } finally {
+        if (currentRead === readId) save.disabled = false;
       }
     }
 
@@ -495,7 +542,7 @@ export function mountCardEditor({
     form.addEventListener('change', onFormChange);
 
     const actions = element('div', 'card-editor-actions atlas-actions');
-    const save = element('button', 'card-editor-save atlas-primary', 'Review and save'); save.type = 'submit';
+    const save = element('button', 'card-editor-save atlas-primary', 'Save to queue'); save.type = 'submit';
     actions.append(save);
     let removeButton = null;
     if (draftKind === 'edit') {
@@ -510,18 +557,20 @@ export function mountCardEditor({
         renderForm(candidate); dirty = true;
       });
       removeButton.addEventListener('click', async () => {
-        const references = deckReferences[existing.path] ?? [];
+        const prior = queue.find(existing.path);
+        const source = prior?.original?.path ?? existing.path;
+        const references = deckReferences[source] ?? [];
         const deckNames = references.map(d => d.name || 'Untitled deck');
-        const starters = starterDecksUsingPath(existing.path);
+        const starters = starterDecksUsingPath(source);
         const warnings = [];
         if (starters.length) warnings.push(`Used in starter decks: ${starters.join(', ')}.`);
         if (!deckReferencesComplete) warnings.push('Reference check was capped; affected deck list may be incomplete.');
         const ok = await confirmDialog({
           title: `Remove ${existing.name || 'this card'}`,
-          message: `Remove ${existing.path} from the catalog?`,
+          message: prior && !prior.original ? 'Discard this new card and its queued artwork?' : `Queue ${source} for removal when you publish?`,
           details: deckNames.length ? [`Used in ${deckNames.length} saved ${deckNames.length === 1 ? 'deck' : 'decks'}:`, ...deckNames] : null,
           warning: warnings.join(' '),
-          confirmLabel: 'Remove card',
+          confirmLabel: prior && !prior.original ? 'Discard card' : 'Queue removal',
           danger: true,
         });
         if (ok) removeCard(existing);
@@ -569,11 +618,6 @@ export function mountCardEditor({
     return next;
   }
 
-  async function sha256(bytes) {
-    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
-    return [...digest].map(byte => byte.toString(16).padStart(2, '0')).join('');
-  }
-
   async function saveCard(form, existing, base = existing) {
     const formStatus = form.querySelector('.card-editor-form-status');
     let card;
@@ -602,7 +646,6 @@ export function mountCardEditor({
       return;
     }
     if (errors.length) { setStatus(formStatus, errors[0], 'error'); return; }
-    if (pickedImage && !uploadImage) { setStatus(formStatus, 'Image upload is unavailable in this view.', 'error'); return; }
     const duplicateName = findDuplicateCardNames(nextMetadata)
       .some(name => name.normalize('NFC').toLocaleLowerCase() === card.name.normalize('NFC').toLocaleLowerCase());
     const changed = existing ? CARD_FIELDS.filter(field => JSON.stringify(existing[field] ?? null) !== JSON.stringify(card[field] ?? null)) : CARD_FIELDS;
@@ -618,7 +661,8 @@ export function mountCardEditor({
     if (duplicateName) warnings.push('Another card already has this name.');
     if (starters.length) warnings.push(`Moving this path breaks starter deck references: ${starters.join(', ')}.`);
 
-    const ok = await confirmDialog({
+    if (queue.busy(card.path)) warnings.push('Another admin has queued changes to this card.');
+    const ok = !warnings.length || await confirmDialog({
       title: `${draftKind === 'add' ? 'Add' : 'Update'} ${card.name || 'card'}`,
       message: '',
       details,
@@ -627,43 +671,15 @@ export function mountCardEditor({
     });
     if (!ok) return;
 
-    const op = makeOperationKey('card');
-    const fileChanges = [{ path: 'metadata.json', content: JSON.stringify(nextMetadata, null, 2) }];
-    const imageRefs = [];
-    if (move) fileChanges.push({ path: move.from, content: null });
-    if (pickedImage) {
-      try {
-        const hash = await sha256(pickedImage.bytes);
-        await uploadImage({ operationId: op, path: card.path, bytes: pickedImage.bytes, sha256: hash, baseSha: headSha, file: pickedImage.file });
-        imageRefs.push({ path: card.path, sha256: hash });
-      } catch (error) {
-        setStatus(formStatus, error.message || 'Artwork upload failed.', 'error'); return;
-      }
-    }
-    const subject = draftKind === 'add' ? `Add ${card.name || 'card'}` : `Update ${card.name || 'card'}`;
-    const save = form.querySelector('.card-editor-save');
-    save.disabled = true;
-    setStatus(formStatus, 'Saving…');
     try {
-      const result = await request('/api/admin/cards/commit', {
-        method: 'POST', body: { operationId: op, baseSha: headSha, message: subject.slice(0, 120), changes: fileChanges, images: imageRefs, move },
-      });
-      if (result.status === 'saved-pending-sync') setStatus(formStatus, 'Saved. Catalog refresh pending.', 'warning');
-      else setStatus(formStatus, 'Saved. Refreshing catalog…');
+      queue.save(existing, card, headSha, pickedImage?.file);
       dirty = false;
       selectedPath = card.path;
       draftKind = 'edit';
-      await loadCatalog({ preserveDraft: false });
-      const saved = cards().find(item => item.path === selectedPath);
-      if (saved) {
-        renderForm(copy(saved));
-        setStatus(editor.querySelector('.card-editor-form-status'), result.status === 'saved-pending-sync' ? 'Saved. Catalog refresh pending.' : 'Saved', result.status === 'saved-pending-sync' ? 'warning' : 'success');
-      } else clearEditor();
+      renderList();
+      renderForm(copy(card));
     } catch (error) {
-      if (error.status === 409 || error.currentSha) {
-        setStatus(formStatus, 'Catalog changed remotely. Refresh before saving.', 'conflict');
-      } else setStatus(formStatus, error.message || 'Save failed.', 'error');
-      save.disabled = false;
+      setStatus(formStatus, error.message || 'Save failed.', 'error');
     }
   }
 
@@ -675,22 +691,21 @@ export function mountCardEditor({
     const changes = { 'metadata.json': JSON.stringify(next, null, 2), [original.path]: null };
     const changeErrors = validateCardChanges(metadata, changes);
     if (changeErrors.length) { setStatus(status, changeErrors[0], 'error'); return; }
-    const operation = makeOperationKey('card');
     try {
-      const result = await request('/api/admin/cards/commit', {
-        method: 'POST', body: {
-          operationId: operation, baseSha: headSha, message: `Remove ${original.name || 'card'}`.slice(0, 120),
-          changes: [{ path: 'metadata.json', content: JSON.stringify(next, null, 2) }, { path: original.path, content: null }], images: [],
-        },
-      });
-      setStatus(status, result.status === 'saved-pending-sync' ? 'Saved. Catalog refresh pending.' : 'Card removed.');
-      dirty = false; selectedPath = ''; clearEditor(); await loadCatalog({ preserveDraft: false });
+      queue.save(original, null, headSha);
+      dirty = false;
+      selectedPath = '';
+      clearEditor();
+      renderList();
+      setStatus(status, 'Queue updated', 'success');
     } catch (error) {
-      setStatus(status, error.status === 409 ? 'Catalog changed remotely. Refresh before removing.' : error.message, 'error');
+      setStatus(status, error.message, 'error');
     }
   }
 
   async function loadCatalog({ preserveDraft = true } = {}) {
+    if (queue.saving) return setStatus(status, 'Finish or discard pending saves before refreshing.');
+    if (queue.publishing) return setStatus(status, 'Wait for publishing to finish before refreshing.');
     if (dirty && preserveDraft) {
       const ok = await confirmDialog({
         title: 'Refresh catalog',
@@ -700,14 +715,16 @@ export function mountCardEditor({
       });
       if (!ok) return;
     }
+    root.inert = true;
     try {
       setStatus(status, 'Loading catalog…');
       const result = await request('/api/admin/cards');
       if (!result?.metadata || !Array.isArray(result.metadata.cards) || !isCatalogSha(result.headSha ?? '')) {
         throw new Error('The card catalog response is incomplete.');
       }
-      metadata = result.metadata;
+      published = result.metadata;
       headSha = result.headSha;
+      await queue.reload();
       deckReferences = result.deckReferences ?? {};
       deckReferencesComplete = result.deckReferencesComplete !== false;
       dirty = false;
@@ -720,7 +737,7 @@ export function mountCardEditor({
       } else clearEditor();
     } catch (error) {
       setStatus(status, error.message || 'Could not load the card catalog.', 'error');
-    }
+    } finally { root.inert = false; }
   }
 
   add.addEventListener('click', async () => {
@@ -748,12 +765,12 @@ export function mountCardEditor({
     setStatus(status, 'Admin access required.', 'error');
     return { refresh: loadCatalog, destroy: () => root.replaceChildren() };
   }
-  if (!uploadImage) setStatus(status, 'Image upload unavailable; metadata only.');
   loadCatalog({ preserveDraft: false });
 
   return {
     refresh: () => loadCatalog({ preserveDraft: true }),
     destroy() {
+      queue.destroy();
       if (previewUrl) URL.revokeObjectURL(previewUrl);
       root.replaceChildren();
     },

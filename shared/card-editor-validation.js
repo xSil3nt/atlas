@@ -62,7 +62,7 @@ export function validateCardPath(path, existingPaths = []) {
 
 const cardsOf = metadata => (Array.isArray(metadata) ? metadata : metadata?.cards);
 
-export function validateCardCatalog(metadata) {
+export function validateCardCatalog(metadata, { partial = false } = {}) {
   const errors = [];
   const cards = cardsOf(metadata);
   if (!Array.isArray(cards)) return ['Catalog metadata must contain a cards array.'];
@@ -110,7 +110,7 @@ export function validateCardCatalog(metadata) {
     }
   });
 
-  if (errors.length) return [...new Set(errors)];
+  if (partial || errors.length) return [...new Set(errors)];
   try {
     const built = buildCardCatalog(metadata, path => path);
     catalogFrom({ ...built, cards: [...Object.values(built.decks).flat(), ...built.resources] });
