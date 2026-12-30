@@ -21,7 +21,12 @@ function wireModalDismiss(dialog, closeBtn, cancelBtn, cancelValue, resolve) {
   cancelBtn.addEventListener('click', () => finish(cancelValue));
   closeBtn.addEventListener('click', () => finish(cancelValue));
   dialog.addEventListener('click', event => {
-    if (event.target === dialog) finish(cancelValue);
+    if (event.target !== dialog) return;
+    const { left, right, top, bottom } = dialog.getBoundingClientRect();
+    if (event.clientX < left || event.clientX >= right ||
+        event.clientY < top || event.clientY >= bottom) {
+      finish(cancelValue);
+    }
   });
   dialog.addEventListener('cancel', event => {
     event.preventDefault();
